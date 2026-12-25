@@ -42,6 +42,7 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     report = store.report()
     error = store.last_error()
     last_auto_scan = store.last_auto_scan()
+    progress = store.scan_progress()
 
     parts = [
         """<!doctype html>
@@ -95,11 +96,15 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
 </section>"""
     )
 
+    if manager.scanning:
+        status = f"Scan en cours… {_escape(progress or '')}"
+    else:
+        status = "Prêt"
     disabled = "disabled" if manager.scanning else ""
     parts.append(
         f"""<section class="card">
 <form method="post" action="/scan"><button type="submit" {disabled}>Lancer un scan</button></form>
-<p>{'Scan en cours…' if manager.scanning else 'Prêt'}</p>
+<p>{status}</p>
 <p>Notifications email : {'activées' if notifier.enabled else 'désactivées'}.
 {'SMTP incomplet.' if notifier.enabled and not notifier.configured else ''}</p>
 <p>Dernier scan automatique : {_escape(last_auto_scan or 'jamais')}</p>
@@ -158,6 +163,22 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
             parts.append("</ul>")
         parts.append("</section>")
 
+    if manager.scanning:
+        parts.append(
+            """<script>
+const checkScanStatus = async () => {
+  const response = await fetch('/api/status', {cache: 'no-store'});
+  const status = await response.json();
+  if (!status.scanning) {
+    window.location.reload();
+  } else {
+    setTimeout(checkScanStatus, 2000);
+  }
+};
+setTimeout(checkScanStatus, 2000);
+</script>"""
+        )
+
     parts.append("</main></body></html>")
     return "".join(parts)
 
@@ -169,6 +190,24 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             self._json({"status": "ok"})
         elif path == "/api/report":
             self._json(self.server.store.report() or {})
+        elif path == "/api/status":
+            self._json(
+                {
+                    "scanning": self.server.manager.scanning,
+                    "progress": self.server.store.scan_progress(),
+                    "error": self.server.store.last_error(),
+                    "report": self.server.store.report(),
+                }
+            )
+        elif path == "/api/servers":
+            report = self.server.store.report() or {}
+            self._json(
+                {
+                    "scanned_at": report.get("scanned_at"),
+                    "variants": report.get("variants", []),
+                    "warnings": report.get("warnings", []),
+                }
+            )
         elif path == "/":
             content = render_dashboard(
                 self.server.store, self.server.manager, self.server.notifier

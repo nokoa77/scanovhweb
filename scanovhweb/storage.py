@@ -22,6 +22,7 @@ class StateStore:
             "previous_keys": [],
             "last_auto_scan": None,
             "last_error": None,
+            "scan_progress": None,
         }
 
     def _write(self) -> None:
@@ -59,6 +60,7 @@ class StateStore:
             self.data["report"] = report
             self.data["previous_keys"] = sorted(current_keys)
             self.data["last_error"] = None
+            self.data["scan_progress"] = None
             self._write()
 
     def previous_keys(self) -> set[str]:
@@ -81,4 +83,14 @@ class StateStore:
     def set_error(self, message: str | None) -> None:
         with self._lock:
             self.data["last_error"] = message
+            self.data["scan_progress"] = None
+            self._write()
+
+    def scan_progress(self) -> str | None:
+        with self._lock:
+            return self.data.get("scan_progress")
+
+    def set_scan_progress(self, message: str | None) -> None:
+        with self._lock:
+            self.data["scan_progress"] = message
             self._write()

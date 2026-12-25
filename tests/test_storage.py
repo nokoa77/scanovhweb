@@ -35,6 +35,7 @@ class StorageTests(unittest.TestCase):
                 {"a", "b"},
             )
             store.set_last_auto_scan("2026-01-01T12:00:00+00:00")
+            store.set_scan_progress("Vérification de RISE-2")
 
             reloaded = StateStore(path)
             self.assertEqual(reloaded.reference().ram_gb, 64)
@@ -45,6 +46,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(
                 reloaded.last_auto_scan(), "2026-01-01T12:00:00+00:00"
             )
+            self.assertEqual(reloaded.scan_progress(), "Vérification de RISE-2")
 
 
 if __name__ == "__main__":

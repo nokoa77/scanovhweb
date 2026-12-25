@@ -66,7 +66,12 @@ class OVHTests(unittest.TestCase):
             api_base_url=API_BASE_URL,
             fetcher=fetcher,
         )
-        variants, warnings = client.scan(Filters(cores_8_16=True, under_60=False))
+        messages = []
+        variants, warnings = client.scan(
+            Filters(cores_8_16=True, under_60=False), progress=messages.append
+        )
+
+        self.assertTrue(any("RISE-2" in message for message in messages))
 
         self.assertEqual(warnings, [])
         self.assertEqual(len(variants), 1)
