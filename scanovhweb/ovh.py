@@ -1,0 +1,179 @@
+import json
+import re
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+from .catalog import parse_catalog
+from .models import Filters, OfferVariant
+
+LOCATIONS = {
+    "gra": "Gravelines",
+    "rbx": "Roubaix",
+    "sbg": "Strasbourg",
+    "par": "Paris",
+    "eu-west-par-a": "Paris",
+}
+
+
+def is_orderable(value: str) -> bool:
+    normalized = (value or "").lower()
+    if normalized == "available":
+        return True
+    return re.fullmatch(r"\d+h(?:-(?:low|high))?", normalized, re.IGNORECASE) is not None
+
+
+def _format_size(size_gb: int) -> str:
+    if size_gb >= 1000:
+        value = f"{size_gb / 1000:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+        return f"{value} To"
+    return f"{size_gb} Go"
+
+
+def parse_configuration(fqn: str) -> tuple[str, str]:
+    ram = "Non précisé"
+    ram_match = re.search(r"\.ram-(\d+(?:[.,]\d+)?)(g|tb)", fqn, re.IGNORECASE)
+    if ram_match:
+        value = float(ram_match.group(1).replace(",", "."))
+        if ram_match.group(2).lower() == "tb":
+            value *= 1024
+        ram = f"{value:g} Go".replace(".", ",")
+
+    disks: list[str] = []
+    for disk_match in re.finditer(r"(\d+)x(\d+)(nvme|sa)?", fqn, re.IGNORECASE):
+        count = int(disk_match.group(1))
+        size = int(disk_match.group(2))
+        kind = (disk_match.group(3) or "").upper()
+        kind = "NVMe" if kind == "NVME" else "SATA" if kind == "SA" else ""
+        label = f"{count} × {_format_size(size)}"
+        if kind:
+            label += f" {kind}"
+        disks.append(label)
+
+    return ram, ", ".join(disks) if disks else "Non précisé"
+
+
+class OVHClient:
+    def __init__(
+        self,
+        catalog_url: str = "https://eco.ovhcloud.com/fr/",
+        api_base_url: str = "https://www.ovh.com/engine/api/",
+        timeout: int = 30,
+        fetcher=None,
+    ):
+        self.catalog_url = catalog_url
+        self.api_base_url = api_base_url
+        self.timeout = timeout
+        self.fetcher = fetcher or self._fetch_url
+
+    def _fetch_url(self, url: str) -> bytes:
+        request = Request(url, headers={"User-Agent": "scanovhweb/1.0"})
+        with urlopen(request, timeout=self.timeout) as response:
+            return response.read()
+
+    def _json(self, url: str):
+        return json.loads(self.fetcher(url).decode("utf-8"))
+
+    def _plan_url(self, plan_code: str) -> str:
+        query = urlencode({"excludeDatacenters": "false", "planCode": plan_code})
+        return f"{self.api_base_url}dedicated/server/datacenter/availabilities?{query}"
+
+    def _quantity_url(self, fqn: str, datacenter: str) -> str:
+        encoded_fqn = quote(fqn, safe="")
+        encoded_datacenter = quote(datacenter, safe="")
+        return (
+            f"{self.api_base_url}dedicated/server/availabilities/fqn/"
+            f"{encoded_fqn}/datacenter/{encoded_datacenter}?quantity=1"
+        )
+
+    @staticmethod
+    def _matches_filters(
+        offer, prices: dict[str, float | None], filters: Filters
+    ) -> bool:
+        if not filters.cores_8_16 and not filters.under_60:
+            return offer.cores == 8 and offer.threads == 16
+        if filters.cores_8_16 and offer.cores == 8 and offer.threads == 16:
+            return True
+        price_ttc = prices.get("ttc")
+        return bool(filters.under_60 and price_ttc is not None and price_ttc < 60)
+
+    def scan(self, filters: Filters) -> tuple[list[OfferVariant], list[str]]:
+        document = self.fetcher(self.catalog_url).decode("utf-8")
+        offers = parse_catalog(document)
+        variants: list[OfferVariant] = []
+        warnings: list[str] = []
+        quantity_cache: dict[str, dict | None] = {}
+
+        for offer in offers:
+            for plan_code, prices in offer.plan_prices.items():
+                if not self._matches_filters(offer, prices, filters):
+                    continue
+                try:
+                    configurations = self._json(self._plan_url(plan_code))
+                except Exception as exc:
+                    warnings.append(f"{plan_code} : {exc}")
+                    continue
+
+                for configuration in configurations:
+                    fqn = configuration.get("fqn", "")
+                    if not fqn:
+                        continue
+                    ram, disks = parse_configuration(fqn)
+                    for datacenter in configuration.get("datacenters", []):
+                        datacenter_code = datacenter.get("datacenter", "")
+                        location = LOCATIONS.get(datacenter_code)
+                        if not location or not is_orderable(
+                            datacenter.get("availability", "")
+                        ):
+                            continue
+
+                        cache_key = f"{fqn}|{datacenter_code}"
+                        if cache_key not in quantity_cache:
+                            try:
+                                quantities = self._json(
+                                    self._quantity_url(fqn, datacenter_code)
+                                )
+                                quantity_cache[cache_key] = (
+                                    quantities[0] if quantities else None
+                                )
+                            except Exception as exc:
+                                warnings.append(f"{fqn} / {datacenter_code} : {exc}")
+                                quantity_cache[cache_key] = None
+
+                        quantity = quantity_cache[cache_key]
+                        if (
+                            not quantity
+                            or (quantity.get("quantity") or 0) <= 0
+                            or not is_orderable(quantity.get("availability", ""))
+                        ):
+                            continue
+
+                        key = f"{offer.id}|{plan_code}|{fqn}|{datacenter_code}"
+                        variants.append(
+                            OfferVariant(
+                                key=key,
+                                server=offer.name,
+                                cpu_model=offer.cpu_model,
+                                cores=offer.cores,
+                                threads=offer.threads,
+                                ram=ram,
+                                disks=disks,
+                                plan_code=plan_code,
+                                configuration=fqn,
+                                location=location,
+                                availability=quantity["availability"],
+                                price_ht=prices.get("ht"),
+                                price_ttc=prices.get("ttc"),
+                                page_url=offer.page_url,
+                            )
+                        )
+
+        variants.sort(
+            key=lambda variant: (
+                variant.server,
+                variant.ram,
+                variant.disks,
+                variant.location,
+                variant.price_ttc or 0,
+            )
+        )
+        return variants, warnings
