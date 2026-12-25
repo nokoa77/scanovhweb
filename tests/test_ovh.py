@@ -1,5 +1,6 @@
 import json
 import unittest
+from types import SimpleNamespace
 
 from scanovhweb.models import Filters
 from scanovhweb.ovh import OVHClient, is_orderable, parse_configuration
@@ -40,6 +41,38 @@ class OVHTests(unittest.TestCase):
 
     def test_scan_returns_verified_variants(self):
         def fetcher(url: str) -> bytes:
+            if "order/catalog/public/eco" in url:
+                def pricing(price: int, tax: int) -> dict:
+                    return {
+                        "mode": "default",
+                        "phase": 1,
+                        "capacities": ["renew"],
+                        "interval": 1,
+                        "intervalUnit": "month",
+                        "price": price,
+                        "tax": tax,
+                    }
+
+                return json.dumps(
+                    {
+                        "plans": [
+                            {
+                                "planCode": "24rise02-v2",
+                                "pricings": [pricing(6499000000, 1299800000)],
+                            }
+                        ],
+                        "addons": [
+                            {
+                                "planCode": "ram-32g-ecc-3200-24rise02-v2",
+                                "pricings": [pricing(0, 0)],
+                            },
+                            {
+                                "planCode": "softraid-2x512nvme-24rise02-v2",
+                                "pricings": [pricing(1000000000, 200000000)],
+                            },
+                        ],
+                    }
+                ).encode("utf-8")
             if url == CATALOG_URL:
                 return CATALOG_HTML.encode("utf-8")
             if "datacenter/availabilities" in url:
@@ -80,11 +113,28 @@ class OVHTests(unittest.TestCase):
         self.assertEqual(variant.ram, "32 Go")
         self.assertEqual(variant.disks, "2 × 512 Go NVMe")
         self.assertEqual(variant.location, "Gravelines")
-        self.assertEqual(variant.price_ttc, 77.99)
+        self.assertEqual(variant.price_ht, 74.99)
+        self.assertEqual(variant.price_ttc, 89.99)
         self.assertEqual(variant.availability, "1H-low")
 
         expensive_only, _ = client.scan(Filters(cores_8_16=False, under_60=True))
         self.assertEqual(expensive_only, [])
+
+
+    def test_under_60_filter_uses_total_variant_price(self):
+        offer = SimpleNamespace(cores=4, threads=8)
+        filters = Filters(cores_8_16=False, under_60=True)
+
+        self.assertTrue(
+            OVHClient._variant_matches_filters(
+                offer, {"ht": 40.0, "ttc": 48.0}, filters
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer, {"ht": 60.0, "ttc": 72.0}, filters
+            )
+        )
 
 
 if __name__ == "__main__":
