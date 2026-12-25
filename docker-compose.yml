@@ -1,0 +1,13 @@
+services:
+  scanovhweb:
+    build: .
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      SCANOVHWEB_HOST: 127.0.0.1
+      SCANOVHWEB_PORT: "4001"
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

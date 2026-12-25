@@ -1,0 +1,86 @@
+import json
+import unittest
+
+from scanovhweb.models import Filters
+from scanovhweb.ovh import OVHClient, is_orderable, parse_configuration
+
+CATALOG_URL = "https://eco.ovhcloud.com/fr/"
+API_BASE_URL = "https://www.ovh.com/engine/api/"
+FQN = "24rise02-v2.ram-32g-ecc-3200.softraid-2x512nvme"
+CATALOG_HTML = """
+<div class="ods-card--all-server" data-product-id="RISE-2-|-Intel-Xeon-E-2388G">
+<a href=https://eco.ovhcloud.com/fr/rise/rise-2/>Configurer</a>
+<div class="d-none" data-plancode=24rise02-v2>
+<span class="price-value">64,99 €</span><span class="price-vat">soit 77,99 € TTC/mois</span>
+</div>
+<div class="ods-card--all-server__cta"></div>
+<span>8 c / 16 t</span>
+</div>
+"""
+
+
+class OVHTests(unittest.TestCase):
+    def test_parse_configuration_variants(self):
+        ram, disks = parse_configuration(FQN)
+        self.assertEqual(ram, "32 Go")
+        self.assertEqual(disks, "2 × 512 Go NVMe")
+
+        ram, disks = parse_configuration(
+            "24rise02-v2.ram-128g-ecc-2933.hybridsoftraid-2x6000sa-2x512nvme"
+        )
+        self.assertEqual(ram, "128 Go")
+        self.assertEqual(disks, "2 × 6 To SATA, 2 × 512 Go NVMe")
+
+    def test_orderable_statuses(self):
+        self.assertTrue(is_orderable("available"))
+        self.assertTrue(is_orderable("1H-low"))
+        self.assertTrue(is_orderable("72H"))
+        self.assertFalse(is_orderable("out-of-stock-preorder-allowed"))
+        self.assertFalse(is_orderable("unavailable"))
+
+    def test_scan_returns_verified_variants(self):
+        def fetcher(url: str) -> bytes:
+            if url == CATALOG_URL:
+                return CATALOG_HTML.encode("utf-8")
+            if "datacenter/availabilities" in url:
+                return json.dumps(
+                    [
+                        {
+                            "fqn": FQN,
+                            "planCode": "24rise02-v2",
+                            "datacenters": [
+                                {"availability": "available", "datacenter": "gra"},
+                                {"availability": "out-of-stock", "datacenter": "rbx"},
+                            ],
+                        }
+                    ]
+                ).encode("utf-8")
+            if "/fqn/" in url and "datacenter/gra" in url:
+                return json.dumps(
+                    [{"availability": "1H-low", "quantity": 1}]
+                ).encode("utf-8")
+            raise AssertionError(url)
+
+        client = OVHClient(
+            catalog_url=CATALOG_URL,
+            api_base_url=API_BASE_URL,
+            fetcher=fetcher,
+        )
+        variants, warnings = client.scan(Filters(cores_8_16=True, under_60=False))
+
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(variants), 1)
+        variant = variants[0]
+        self.assertEqual(variant.server, "RISE-2")
+        self.assertEqual(variant.ram, "32 Go")
+        self.assertEqual(variant.disks, "2 × 512 Go NVMe")
+        self.assertEqual(variant.location, "Gravelines")
+        self.assertEqual(variant.price_ttc, 77.99)
+        self.assertEqual(variant.availability, "1H-low")
+
+        expensive_only, _ = client.scan(Filters(cores_8_16=False, under_60=True))
+        self.assertEqual(expensive_only, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
