@@ -65,5 +65,28 @@ class WebTests(unittest.TestCase):
             self.assertIn("/api/status", dashboard)
 
 
+    def test_dashboard_shows_history_and_default_filter(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            for scanned_at in ["first", "second"]:
+                store.save_scan(
+                    {
+                        "scanned_at": scanned_at,
+                        "variants": [],
+                        "warnings": [],
+                        "new_keys": [],
+                        "auto": False,
+                    },
+                    set(),
+                )
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client=None, notifier=notifier)
+            dashboard = render_dashboard(store, manager, notifier)
+
+            self.assertIn("filtre 8c/16t appliqué par défaut", dashboard)
+            self.assertNotIn('action="/filters"', dashboard)
+            self.assertLess(dashboard.index("second"), dashboard.index("first"))
+
+
 if __name__ == "__main__":
     unittest.main()

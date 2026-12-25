@@ -82,10 +82,12 @@ class ScanReport:
     variants: list[OfferVariant]
     warnings: list[str]
     new_keys: list[str]
+    auto: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "scanned_at": self.scanned_at,
+            "auto": self.auto,
             "warnings": self.warnings,
             "new_keys": self.new_keys,
             "variants": [variant.to_dict() for variant in self.variants],

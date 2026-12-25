@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 from .manager import ScanManager
-from .models import Filters, ReferenceConfig
+from .models import ReferenceConfig
 from .notifier import EmailNotifier
 from .storage import StateStore
 
@@ -32,17 +32,66 @@ def _availability_label(value: str) -> str:
     return value
 
 
-def _checked(value: bool) -> str:
-    return "checked" if value else ""
+def _render_report(report: dict, reference: ReferenceConfig) -> str:
+    variants = report.get("variants", [])
+    new_keys = set(report.get("new_keys", []))
+    source = "automatique" if report.get("auto") else "manuel"
+    parts = [
+        f"""<section class="card">
+<h2>Résultats — {_escape(report.get('scanned_at', ''))} ({source})</h2>
+<p>{len(variants)} variante(s) commandable(s).</p>
+"""
+    ]
+
+    if variants:
+        parts.append(
+            """<table><thead><tr>
+<th>Serveur</th><th>CPU</th><th>RAM</th><th>Disques</th><th>Ville</th>
+<th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Lien</th>
+</tr></thead><tbody>"""
+        )
+        for variant in variants:
+            key = variant.get("key", "")
+            row_class = ' class="new"' if key in new_keys else ""
+            new_badge = ' <strong>Nouvelle</strong>' if key in new_keys else ""
+            price_ttc = variant.get("price_ttc")
+            difference = "—"
+            if price_ttc is not None:
+                delta = price_ttc - reference.price_ttc
+                difference = f"{delta:+.2f} €".replace(".", ",")
+            parts.append(
+                f"""<tr{row_class}>
+<td>{_escape(variant.get('server', ''))}{new_badge}<br><small>{_escape(variant.get('plan_code', ''))}</small></td>
+<td>{_escape(variant.get('cpu_model', ''))}<br><small>{variant.get('cores', '')} c / {variant.get('threads', '')} t</small></td>
+<td>{_escape(variant.get('ram', ''))}</td>
+<td>{_escape(variant.get('disks', ''))}</td>
+<td>{_escape(variant.get('location', ''))}</td>
+<td>{_escape(_availability_label(variant.get('availability', '')))}</td>
+<td>{_price(price_ttc)}</td>
+<td>{difference}</td>
+<td><a href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir</a></td>
+</tr>"""
+            )
+        parts.append("</tbody></table>")
+    else:
+        parts.append("<p>Aucune variante commandable.</p>")
+
+    warnings = report.get("warnings", [])
+    if warnings:
+        parts.append('<p class="warning">Avertissements :</p><ul>')
+        for warning in warnings:
+            parts.append(f"<li>{_escape(warning)}</li>")
+        parts.append("</ul>")
+    parts.append("</section>")
+    return "".join(parts)
 
 
 def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNotifier) -> str:
     reference = store.reference()
-    filters = store.filters()
-    report = store.report()
     error = store.last_error()
     last_auto_scan = store.last_auto_scan()
     progress = store.scan_progress()
+    history = store.scan_history()
 
     parts = [
         """<!doctype html>
@@ -61,6 +110,7 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
 <body><main>
 <h1>scanovhweb</h1>
 <p>Application locale loopback-only. Scans automatiques à 9h, 12h, 15h et 18h (heure locale du serveur).</p>
+<p>Historique des scans, du plus récent au plus ancien.</p>
 """
     ]
 
@@ -86,14 +136,7 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
     )
 
     parts.append(
-        f"""<section class="card">
-<h2>Filtres</h2>
-<form method="post" action="/filters">
-<label><input type="checkbox" name="cores_8_16" value="1" {_checked(filters.cores_8_16)}> 8 cœurs / 16 threads (défaut)</label>
-<label><input type="checkbox" name="under_60" value="1" {_checked(filters.under_60)}> Moins de 60 € TTC</label>
-<button type="submit">Enregistrer les filtres</button>
-</form>
-</section>"""
+        '<section class="card"><p>filtre 8c/16t appliqué par défaut</p></section>'
     )
 
     if manager.scanning:
@@ -111,57 +154,11 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
 </section>"""
     )
 
-    if report is None:
+    if not history:
         parts.append('<section class="card">Lancez un scan pour actualiser les disponibilités.</section>')
     else:
-        variants = report.get("variants", [])
-        new_keys = set(report.get("new_keys", []))
-        parts.append(
-            f"""<section class="card">
-<h2>Résultats — {_escape(report.get('scanned_at', ''))}</h2>
-<p>{len(variants)} variante(s) commandable(s).</p>
-"""
-        )
-        if variants:
-            parts.append(
-                """<table><thead><tr>
-<th>Serveur</th><th>CPU</th><th>RAM</th><th>Disques</th><th>Ville</th>
-<th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Lien</th>
-</tr></thead><tbody>"""
-            )
-            for variant in variants:
-                key = variant.get("key", "")
-                row_class = ' class="new"' if key in new_keys else ""
-                new_badge = ' <strong>Nouvelle</strong>' if key in new_keys else ""
-                price_ttc = variant.get("price_ttc")
-                difference = "—"
-                if price_ttc is not None:
-                    delta = price_ttc - reference.price_ttc
-                    difference = f"{delta:+.2f} €".replace(".", ",")
-                parts.append(
-                    f"""<tr{row_class}>
-<td>{_escape(variant.get('server', ''))}{new_badge}<br><small>{_escape(variant.get('plan_code', ''))}</small></td>
-<td>{_escape(variant.get('cpu_model', ''))}<br><small>{variant.get('cores', '')} c / {variant.get('threads', '')} t</small></td>
-<td>{_escape(variant.get('ram', ''))}</td>
-<td>{_escape(variant.get('disks', ''))}</td>
-<td>{_escape(variant.get('location', ''))}</td>
-<td>{_escape(_availability_label(variant.get('availability', '')))}</td>
-<td>{_price(price_ttc)}</td>
-<td>{difference}</td>
-<td><a href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir</a></td>
-</tr>"""
-                )
-            parts.append("</tbody></table>")
-        else:
-            parts.append("<p>Aucune variante commandable avec les filtres actuels.</p>")
-
-        warnings = report.get("warnings", [])
-        if warnings:
-            parts.append('<p class="warning">Avertissements :</p><ul>')
-            for warning in warnings:
-                parts.append(f"<li>{_escape(warning)}</li>")
-            parts.append("</ul>")
-        parts.append("</section>")
+        for report in reversed(history):
+            parts.append(_render_report(report, reference))
 
     if manager.scanning:
         parts.append(
@@ -190,6 +187,8 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             self._json({"status": "ok"})
         elif path == "/api/report":
             self._json(self.server.store.report() or {})
+        elif path == "/api/history":
+            self._json({"scans": self.server.store.scan_history()})
         elif path == "/api/status":
             self._json(
                 {
@@ -238,15 +237,6 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 self.server.store.set_error(None)
             except (TypeError, ValueError) as exc:
                 self.server.store.set_error(f"Référence invalide : {exc}")
-            self._redirect()
-        elif path == "/filters":
-            filters = Filters(
-                cores_8_16="cores_8_16" in form,
-                under_60="under_60" in form,
-            )
-            if not filters.cores_8_16 and not filters.under_60:
-                filters.cores_8_16 = True
-            self.server.store.save_filters(filters)
             self._redirect()
         elif path == "/scan":
             self.server.manager.start_scan()

@@ -34,6 +34,15 @@ class StorageTests(unittest.TestCase):
                 },
                 {"a", "b"},
             )
+            store.save_scan(
+                {
+                    "scanned_at": "later",
+                    "variants": [],
+                    "warnings": [],
+                    "new_keys": [],
+                },
+                {"a", "b"},
+            )
             store.set_last_auto_scan("2026-01-01T12:00:00+00:00")
             store.set_scan_progress("Vérification de RISE-2")
 
@@ -47,6 +56,10 @@ class StorageTests(unittest.TestCase):
                 reloaded.last_auto_scan(), "2026-01-01T12:00:00+00:00"
             )
             self.assertEqual(reloaded.scan_progress(), "Vérification de RISE-2")
+            self.assertEqual(len(reloaded.scan_history()), 2)
+            self.assertEqual(reloaded.scan_history()[0]["scanned_at"], "now")
+            self.assertEqual(reloaded.scan_history()[1]["scanned_at"], "later")
+            self.assertEqual(reloaded.report()["scanned_at"], "later")
 
 
 if __name__ == "__main__":

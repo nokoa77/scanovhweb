@@ -67,6 +67,10 @@ class ManagerTests(unittest.TestCase):
             manager._run()
             self.assertEqual(len(notifier.sent), 2)
             self.assertEqual(notifier.sent[1], [second])
+            self.assertEqual(len(store.scan_history()), 3)
+
+            manager._run(auto=True)
+            self.assertTrue(store.report()["auto"])
 
 
 if __name__ == "__main__":
