@@ -30,7 +30,9 @@ class FakeClient:
     def __init__(self, variants):
         self.variants = variants
 
-    def scan(self, filters):
+    def scan(self, filters, progress=None):
+        if progress:
+            progress("test")
         return self.variants, []
 
 

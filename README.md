@@ -43,6 +43,14 @@ python3 -m scanovhweb
 
 Copiez `.env.example` vers `.env` et renseignez `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` et `SMTP_TO`. Activez ensuite `EMAIL_ENABLED=true`.
 
+## API locale
+
+- `/api/status` : état du scan, progression et erreur éventuelle.
+- `/api/servers` : variantes du dernier scan.
+- `/api/report` : rapport complet du dernier scan.
+
+Pendant un scan, la page se recharge automatiquement à sa fin.
+
 ## Tests
 
 ```bash

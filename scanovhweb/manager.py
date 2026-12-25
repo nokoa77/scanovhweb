@@ -29,13 +29,16 @@ class ScanManager:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return False
+            self.store.set_scan_progress("Scan en cours…")
             self._thread = Thread(target=self._run, daemon=True)
             self._thread.start()
             return True
 
     def _run(self) -> None:
         try:
-            variants, warnings = self.client.scan(self.store.filters())
+            variants, warnings = self.client.scan(
+                self.store.filters(), progress=self.store.set_scan_progress
+            )
             previous_keys = self.store.previous_keys()
             current_keys = {variant.key for variant in variants}
             new_keys = current_keys - previous_keys

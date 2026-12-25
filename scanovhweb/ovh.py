@@ -96,9 +96,13 @@ class OVHClient:
         price_ttc = prices.get("ttc")
         return bool(filters.under_60 and price_ttc is not None and price_ttc < 60)
 
-    def scan(self, filters: Filters) -> tuple[list[OfferVariant], list[str]]:
+    def scan(
+        self, filters: Filters, progress=None
+    ) -> tuple[list[OfferVariant], list[str]]:
         document = self.fetcher(self.catalog_url).decode("utf-8")
         offers = parse_catalog(document)
+        if progress:
+            progress(f"Catalogue analysé : {len(offers)} offres")
         variants: list[OfferVariant] = []
         warnings: list[str] = []
         quantity_cache: dict[str, dict | None] = {}
@@ -107,6 +111,8 @@ class OVHClient:
             for plan_code, prices in offer.plan_prices.items():
                 if not self._matches_filters(offer, prices, filters):
                     continue
+                if progress:
+                    progress(f"Vérification de {offer.name} / {plan_code}")
                 try:
                     configurations = self._json(self._plan_url(plan_code))
                 except Exception as exc:
