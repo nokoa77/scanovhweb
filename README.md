@@ -8,7 +8,7 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 - Filtres multiples : **8 cœurs / 16 threads** par défaut ou **moins de 60 € TTC**, sauvegardés également.
 - Scan manuel et scans automatiques à **9h, 12h, 15h et 18h**, heure locale du serveur.
 - Notification email des nouvelles offres disponibles via les paramètres SMTP de `.env`.
-- Tableau avec colonnes RAM et disques, une ligne par variante de configuration et prix TTC associé.
+- Tableau avec colonnes RAM et disques, une ligne par variante de configuration et prix TTC récurrent total (plan + options RAM/disques).
 - Comparaison du prix TTC de chaque variante avec le serveur de référence.
 
 ## Usage local uniquement

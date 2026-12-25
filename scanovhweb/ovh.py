@@ -5,6 +5,7 @@ from urllib.request import Request, urlopen
 
 from .catalog import parse_catalog
 from .models import Filters, OfferVariant
+from .pricing import PricingCatalog
 
 LOCATIONS = {
     "gra": "Gravelines",
@@ -57,13 +58,16 @@ class OVHClient:
         self,
         catalog_url: str = "https://eco.ovhcloud.com/fr/",
         api_base_url: str = "https://www.ovh.com/engine/api/",
+        order_catalog_url: str = "https://www.ovh.com/engine/api/order/catalog/public/eco?ovhSubsidiary=FR",
         timeout: int = 30,
         fetcher=None,
     ):
         self.catalog_url = catalog_url
         self.api_base_url = api_base_url
+        self.order_catalog_url = order_catalog_url
         self.timeout = timeout
         self.fetcher = fetcher or self._fetch_url
+        self._pricing_catalog: PricingCatalog | None = None
 
     def _fetch_url(self, url: str) -> bytes:
         request = Request(url, headers={"User-Agent": "scanovhweb/1.0"})
@@ -72,6 +76,11 @@ class OVHClient:
 
     def _json(self, url: str):
         return json.loads(self.fetcher(url).decode("utf-8"))
+
+    def _get_pricing_catalog(self) -> PricingCatalog:
+        if self._pricing_catalog is None:
+            self._pricing_catalog = PricingCatalog(self._json(self.order_catalog_url))
+        return self._pricing_catalog
 
     def _plan_url(self, plan_code: str) -> str:
         query = urlencode({"excludeDatacenters": "false", "planCode": plan_code})
@@ -86,12 +95,23 @@ class OVHClient:
         )
 
     @staticmethod
-    def _matches_filters(
-        offer, prices: dict[str, float | None], filters: Filters
-    ) -> bool:
+    def _is_8_16(offer) -> bool:
+        return offer.cores == 8 and offer.threads == 16
+
+    @classmethod
+    def _plan_matches_filters(cls, offer, prices, filters: Filters) -> bool:
         if not filters.cores_8_16 and not filters.under_60:
-            return offer.cores == 8 and offer.threads == 16
-        if filters.cores_8_16 and offer.cores == 8 and offer.threads == 16:
+            return cls._is_8_16(offer)
+        if filters.cores_8_16 and cls._is_8_16(offer):
+            return True
+        price_ttc = prices.get("ttc")
+        return bool(filters.under_60 and (price_ttc is None or price_ttc < 60))
+
+    @classmethod
+    def _variant_matches_filters(cls, offer, prices, filters: Filters) -> bool:
+        if not filters.cores_8_16 and not filters.under_60:
+            return cls._is_8_16(offer)
+        if filters.cores_8_16 and cls._is_8_16(offer):
             return True
         price_ttc = prices.get("ttc")
         return bool(filters.under_60 and price_ttc is not None and price_ttc < 60)
@@ -106,10 +126,15 @@ class OVHClient:
         variants: list[OfferVariant] = []
         warnings: list[str] = []
         quantity_cache: dict[str, dict | None] = {}
+        try:
+            pricing_catalog = self._get_pricing_catalog()
+        except Exception as exc:
+            warnings.append(f"Catalogue de prix : {exc}")
+            pricing_catalog = None
 
         for offer in offers:
             for plan_code, prices in offer.plan_prices.items():
-                if not self._matches_filters(offer, prices, filters):
+                if not self._plan_matches_filters(offer, prices, filters):
                     continue
                 if progress:
                     progress(f"Vérification de {offer.name} / {plan_code}")
@@ -124,6 +149,15 @@ class OVHClient:
                     if not fqn:
                         continue
                     ram, disks = parse_configuration(fqn)
+                    configuration_prices = prices
+                    if pricing_catalog is not None:
+                        computed_prices = pricing_catalog.price_for_fqn(fqn)
+                        if computed_prices is not None:
+                            configuration_prices = computed_prices
+                    if not self._variant_matches_filters(
+                        offer, configuration_prices, filters
+                    ):
+                        continue
                     for datacenter in configuration.get("datacenters", []):
                         datacenter_code = datacenter.get("datacenter", "")
                         location = LOCATIONS.get(datacenter_code)
@@ -167,8 +201,8 @@ class OVHClient:
                                 configuration=fqn,
                                 location=location,
                                 availability=quantity["availability"],
-                                price_ht=prices.get("ht"),
-                                price_ttc=prices.get("ttc"),
+                                price_ht=configuration_prices.get("ht"),
+                                price_ttc=configuration_prices.get("ttc"),
                                 page_url=offer.page_url,
                             )
                         )
