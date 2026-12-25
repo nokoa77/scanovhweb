@@ -14,11 +14,15 @@ class StateStore:
     def _load(self) -> dict:
         if self.path.exists():
             with self.path.open(encoding="utf-8") as handle:
-                return json.load(handle)
+                data = json.load(handle)
+            if "scan_history" not in data:
+                data["scan_history"] = [data["report"]] if data.get("report") else []
+            return data
         return {
             "reference": ReferenceConfig().to_dict(),
             "filters": Filters().to_dict(),
             "report": None,
+            "scan_history": [],
             "previous_keys": [],
             "last_auto_scan": None,
             "last_error": None,
@@ -55,8 +59,13 @@ class StateStore:
         with self._lock:
             return self.data.get("report")
 
+    def scan_history(self) -> list[dict]:
+        with self._lock:
+            return list(self.data.get("scan_history", []))
+
     def save_scan(self, report: dict, current_keys: set[str]) -> None:
         with self._lock:
+            self.data.setdefault("scan_history", []).append(report)
             self.data["report"] = report
             self.data["previous_keys"] = sorted(current_keys)
             self.data["last_error"] = None

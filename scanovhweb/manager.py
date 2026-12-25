@@ -1,7 +1,7 @@
 from datetime import datetime
 from threading import Lock, Thread
 
-from .models import ScanReport
+from .models import Filters, ScanReport
 from .notifier import EmailNotifier
 from .ovh import OVHClient
 from .storage import StateStore
@@ -30,14 +30,14 @@ class ScanManager:
             if self._thread and self._thread.is_alive():
                 return False
             self.store.set_scan_progress("Scan en cours…")
-            self._thread = Thread(target=self._run, daemon=True)
+            self._thread = Thread(target=self._run, args=(auto,), daemon=True)
             self._thread.start()
             return True
 
-    def _run(self) -> None:
+    def _run(self, auto: bool = False) -> None:
         try:
             variants, warnings = self.client.scan(
-                self.store.filters(), progress=self.store.set_scan_progress
+                Filters(), progress=self.store.set_scan_progress
             )
             previous_keys = self.store.previous_keys()
             current_keys = {variant.key for variant in variants}
@@ -57,6 +57,7 @@ class ScanManager:
                 variants=variants,
                 warnings=warnings,
                 new_keys=sorted(new_keys),
+                auto=auto,
             )
             self.store.save_scan(report.to_dict(), current_keys)
         except Exception as exc:
