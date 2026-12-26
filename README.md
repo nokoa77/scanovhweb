@@ -47,6 +47,8 @@ python3 -m scanovhweb
 
 Copiez `.env.example` vers `.env` et renseignez `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` et `SMTP_TO`. Activez ensuite `EMAIL_ENABLED=true`.
 
+Pour un serveur SMTP en SSL implicite (port 465), mettez `SMTP_USE_SSL=true` et `SMTP_USE_TLS=false`. Pour STARTTLS (port 587), laissez `SMTP_USE_TLS=true` et `SMTP_USE_SSL=false`. `SMTP_TIMEOUT` règle le timeout en secondes. Les erreurs SMTP et LLM sont visibles dans les logs Docker.
+
 ## Accès
 
 Identifiant par défaut : `admin`, mot de passe par défaut : `NASC`.

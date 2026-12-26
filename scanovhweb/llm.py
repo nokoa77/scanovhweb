@@ -40,7 +40,26 @@ class LLMClient:
         )
         with urlopen(request, timeout=self.timeout) as response:
             data = json.load(response)
-        return data["choices"][0]["message"]["content"].strip()
+        return self._content_text(data["choices"][0]["message"]["content"])
+
+    @staticmethod
+    def _content_text(content) -> str:
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, str):
+                    parts.append(part)
+                elif isinstance(part, dict):
+                    text = part.get("text") or part.get("content")
+                    if isinstance(text, str):
+                        parts.append(text)
+            return "".join(parts).strip()
+        if isinstance(content, dict):
+            text = content.get("text") or content.get("content")
+            return str(text or "").strip()
+        return str(content or "").strip()
 
     @staticmethod
     def _extract_json(content: str) -> dict:
