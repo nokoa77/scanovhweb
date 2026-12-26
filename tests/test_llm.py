@@ -1,6 +1,7 @@
 import unittest
 
 from scanovhweb.llm import LLMClient
+from scanovhweb.models import OfferVariant, ReferenceConfig
 
 
 class LLMTests(unittest.TestCase):
@@ -24,6 +25,44 @@ class LLMTests(unittest.TestCase):
         self.assertIsNone(filter.cores)
         self.assertIsNone(filter.threads)
         self.assertTrue(filter.custom)
+
+
+    def test_default_model_is_large(self):
+        self.assertEqual(LLMClient({}).model, "mistral-large-latest")
+
+    def test_analysis_prompt_contains_budget_thresholds(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        captured = {}
+
+        def fake_chat(system, user):
+            captured["user"] = user
+            return "analyse"
+
+        client.chat = fake_chat
+        reference = ReferenceConfig(price_ttc=100.0)
+        variant = OfferVariant(
+            key="key",
+            server="SYS-3",
+            cpu_model="Intel Xeon E 2288G",
+            cores=8,
+            threads=16,
+            ram="32 Go",
+            disks="2 × 512 Go NVMe",
+            plan_code="24sys03-v3",
+            configuration="fqn",
+            location="Roubaix",
+            availability="available",
+            price_ht=125.0,
+            price_ttc=150.0,
+            page_url="https://eco.ovhcloud.com/fr/soyoustart/sys-3/",
+            cpu_frequency="3,7-5",
+        )
+
+        client.analyze_variant(reference, variant)
+
+        self.assertIn("+30 %", captured["user"])
+        self.assertIn("+50 %", captured["user"])
+        self.assertIn("au-delà de +75 %", captured["user"])
 
 
 if __name__ == "__main__":

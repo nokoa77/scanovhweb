@@ -1,4 +1,7 @@
+import base64
+import binascii
 import html
+import hmac
 import json
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +31,19 @@ def _price(value: float | None) -> str:
     if value is None:
         return "—"
     return f"{value:.2f} €".replace(".", ",")
+
+
+def _cpu_speeds(value: str) -> tuple[str, str]:
+    if not value:
+        return "—", "—"
+    parts = value.split("-", 1)
+    base = parts[0].strip() or "—"
+    maximum = parts[1].strip() if len(parts) > 1 else "—"
+    return base, maximum or "—"
+
+
+def _format_ghz(value: str) -> str:
+    return f"{value} GHz" if value and value != "—" else "—"
 
 
 def _availability_label(value: str) -> str:
@@ -60,6 +76,19 @@ def _selected(condition: bool) -> str:
     return "selected" if condition else ""
 
 
+def credentials_valid(header: str, username: str, password: str) -> bool:
+    if not header.startswith("Basic "):
+        return False
+    try:
+        decoded = base64.b64decode(header[6:]).decode("utf-8")
+        provided_username, provided_password = decoded.split(":", 1)
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return False
+    return hmac.compare_digest(provided_username, username) and hmac.compare_digest(
+        provided_password, password
+    )
+
+
 def _render_report(report: dict, reference: ReferenceConfig, index: int, force_full: bool = False) -> str:
     if report.get("identical") and not force_full:
         return f"""<section class="card iso">
@@ -78,7 +107,7 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
     if variants:
         parts.append(
             """<table><thead><tr>
-<th>Serveur</th><th>CPU</th><th>RAM</th><th>Disques</th><th>Ville</th>
+<th>Serveur</th><th>CPU</th><th>CPU base</th><th>CPU max</th><th>RAM</th><th>Disques</th><th>Ville</th>
 <th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Analyse LLM</th><th>Lien</th>
 </tr></thead><tbody>"""
         )
@@ -86,6 +115,7 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
             key = variant.get("key", "")
             row_class = ' class="new"' if key in new_keys else ""
             new_badge = ' <strong>Nouvelle</strong>' if key in new_keys else ""
+            cpu_base, cpu_max = _cpu_speeds(variant.get("cpu_frequency", ""))
             price_ttc = variant.get("price_ttc")
             difference = "—"
             if price_ttc is not None:
@@ -95,6 +125,8 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
                 f"""<tr{row_class}>
 <td>{_escape(variant.get('server', ''))}{new_badge}<br><small>{_escape(variant.get('plan_code', ''))}</small></td>
 <td>{_escape(variant.get('cpu_model', ''))}<br><small>{variant.get('cores', '')} c / {variant.get('threads', '')} t</small></td>
+<td>{_escape(_format_ghz(cpu_base))}</td>
+<td>{_escape(_format_ghz(cpu_max))}</td>
 <td>{_escape(variant.get('ram', ''))}</td>
 <td>{_escape(variant.get('disks', ''))}</td>
 <td>{_escape(variant.get('location', ''))}</td>
@@ -266,8 +298,23 @@ setTimeout(checkScanStatus, 2000);
 
 
 class ScanRequestHandler(BaseHTTPRequestHandler):
+    def _require_auth(self) -> bool:
+        if credentials_valid(
+            self.headers.get("Authorization", ""),
+            self.server.username,
+            self.server.password,
+        ):
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="scanovhweb"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path != "/healthz" and not self._require_auth():
+            return
         if path == "/healthz":
             self._json({"status": "ok"})
         elif path == "/api/report":
@@ -312,6 +359,8 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        if not self._require_auth():
+            return
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length", "0"))
         form = parse_qs(self.rfile.read(length).decode("utf-8"))
@@ -380,9 +429,11 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
 class ScanHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store: StateStore, manager: ScanManager, notifier: EmailNotifier, llm: LLMClient):
+    def __init__(self, address, store: StateStore, manager: ScanManager, notifier: EmailNotifier, llm: LLMClient, username: str = "admin", password: str = "NASC"):
         self.store = store
         self.manager = manager
         self.notifier = notifier
         self.llm = llm
+        self.username = username
+        self.password = password
         super().__init__(address, ScanRequestHandler)

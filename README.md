@@ -12,7 +12,7 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 - Dates des scans affichées sans les secondes.
 - Analyse LLM des différences avec le serveur de référence dans une colonne dédiée.
 - Notification email des nouvelles offres disponibles via les paramètres SMTP de `.env`.
-- Tableau avec colonnes RAM et disques, une ligne par variante de configuration et prix TTC récurrent total (plan + options RAM/disques).
+- Tableau avec colonnes RAM, disques, fréquences CPU base/max, prix TTC récurrent total (plan + options RAM/disques) et analyse LLM.
 - Comparaison du prix TTC de chaque variante avec le serveur de référence.
 
 ## Usage local uniquement
@@ -47,9 +47,14 @@ python3 -m scanovhweb
 
 Copiez `.env.example` vers `.env` et renseignez `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` et `SMTP_TO`. Activez ensuite `EMAIL_ENABLED=true`.
 
+## Accès
+
+Identifiant par défaut : `admin`, mot de passe par défaut : `NASC`.
+Personnalisez `APP_USERNAME` et `APP_PASSWORD` dans `.env`.
+
 ## LLM (Mistral par défaut)
 
-Renseignez `LLM_API_KEY` dans `.env`. `LLM_BASE_URL` et `LLM_MODEL` sont configurables ; les valeurs par défaut sont celles de Mistral. Sans clé API, les fonctions LLM sont désactivées.
+Renseignez `LLM_API_KEY` dans `.env`. `LLM_BASE_URL` et `LLM_MODEL` sont configurables ; le modèle par défaut est `mistral-large-latest`. Le prompt de budget considère **+30 %/mois acceptable**, **+50 %/mois limite** et **au-delà de +75 %/mois trop cher**. Sans clé API, les fonctions LLM sont désactivées.
 
 ## API locale
 

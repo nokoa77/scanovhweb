@@ -13,6 +13,7 @@ def make_variant() -> dict:
         "key": "rise|plan|fqn|gra",
         "server": "RISE-2",
         "cpu_model": "Intel Xeon E 2388G",
+        "cpu_frequency": "3,2-4,6",
         "cores": 8,
         "threads": 16,
         "ram": "32 Go",
@@ -52,6 +53,10 @@ class WebTests(unittest.TestCase):
             self.assertIn("77,99 €", dashboard)
             self.assertIn("Analyse LLM", dashboard)
             self.assertIn("Ce serveur est intéressant.", dashboard)
+            self.assertIn("<th>CPU base</th>", dashboard)
+            self.assertIn("<th>CPU max</th>", dashboard)
+            self.assertIn("3,2 GHz", dashboard)
+            self.assertIn("4,6 GHz", dashboard)
 
     def test_scanning_dashboard_includes_status_polling(self):
         class FakeManager:

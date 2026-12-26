@@ -12,7 +12,7 @@ CARD_HTML = """
 <span class="price-value">112,99 €</span><span class="price-vat">soit 135,59 € TTC/mois</span>
 </div>
 <div class="ods-card--all-server__cta"></div>
-<span>8 c / 16 t</span>
+<span>8 c / 16 t 3,7 GHz / 5 GHz</span>
 </div>
 <div class="ods-card--all-server" data-product-id="KS-A-|-Intel-i7-6700k">
 <a href="https://eco.ovhcloud.com/fr/kimsufi/ks-a/">Configurer</a>
@@ -35,6 +35,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(rise.cpu_model, "Intel Xeon E 2388G")
         self.assertEqual(rise.cores, 8)
         self.assertEqual(rise.threads, 16)
+        self.assertEqual(rise.cpu_frequency, "3,7-5")
         self.assertEqual(rise.page_url, "https://eco.ovhcloud.com/fr/rise/rise-2/")
         self.assertEqual(rise.plan_prices["24rise02-v2"]["ht"], 64.99)
         self.assertEqual(rise.plan_prices["24rise02-v2"]["ttc"], 77.99)
