@@ -1,4 +1,6 @@
+import json
 import unittest
+from unittest.mock import patch
 
 from scanovhweb.llm import LLMClient
 from scanovhweb.models import OfferVariant, ReferenceConfig
@@ -63,6 +65,36 @@ class LLMTests(unittest.TestCase):
         self.assertIn("+30 %", captured["user"])
         self.assertIn("+50 %", captured["user"])
         self.assertIn("au-delà de +75 %", captured["user"])
+
+    def test_chat_handles_list_content(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+        client = LLMClient({"LLM_API_KEY": "test"})
+        payload = {
+            "choices": [
+                {
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "Bonjour "},
+                            {"type": "text", "text": "le monde"},
+                        ]
+                    }
+                }
+            ]
+        }
+        with patch("scanovhweb.llm.urlopen", return_value=FakeResponse(payload)):
+            self.assertEqual(client.chat("system", "user"), "Bonjour le monde")
 
 
 if __name__ == "__main__":

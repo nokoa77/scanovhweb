@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from .web import ScanHTTPServer
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO)
     host = os.environ.get("SCANOVHWEB_HOST", "127.0.0.1")
     if host not in {"127.0.0.1", "localhost"}:
         raise SystemExit(

@@ -313,10 +313,13 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if path != "/healthz" and not self._require_auth():
+        if path not in {"/healthz", "/favicon.ico"} and not self._require_auth():
             return
         if path == "/healthz":
             self._json({"status": "ok"})
+        elif path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
         elif path == "/api/report":
             self._json(self.server.store.report() or {})
         elif path == "/api/history":

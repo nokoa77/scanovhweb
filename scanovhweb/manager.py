@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import datetime
 from threading import Lock, Thread
 
@@ -7,6 +8,8 @@ from .models import ScanReport
 from .notifier import EmailNotifier
 from .ovh import OVHClient
 from .storage import StateStore
+
+logger = logging.getLogger(__name__)
 
 
 class ScanManager:
@@ -34,6 +37,7 @@ class ScanManager:
             if self._thread and self._thread.is_alive():
                 return False
             self.store.set_scan_progress("Scan en cours…")
+            logger.info("Scan started (auto=%s)", auto)
             self._thread = Thread(target=self._run, args=(auto,), daemon=True)
             self._thread.start()
             return True
@@ -60,6 +64,7 @@ class ScanManager:
                 try:
                     self.notifier.send_new(new_variants)
                 except Exception as exc:
+                    logger.warning("Email failed: %s", exc)
                     warnings.append(f"Email : {exc}")
 
             report = ScanReport(
@@ -71,7 +76,9 @@ class ScanManager:
                 identical=identical,
             )
             self.store.save_scan(report.to_dict(), current_keys)
+            logger.info("Scan completed: %d variants", len(variants))
         except Exception as exc:
+            logger.error("Scan failed: %s", exc)
             self.store.set_error(str(exc))
 
     @staticmethod
@@ -138,6 +145,7 @@ class ScanManager:
                 variant.llm_analysis = analysis
                 cache[signature] = analysis
             except Exception as exc:
+                logger.warning("LLM analysis failed: %s", exc)
                 warnings.append(f"Analyse LLM : {exc}")
         self.store.save_llm_analysis_cache(cache)
         return warnings

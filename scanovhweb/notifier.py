@@ -1,8 +1,11 @@
+import logging
 import os
 import smtplib
 from email.message import EmailMessage
 
 from .models import OfferVariant
+
+logger = logging.getLogger(__name__)
 
 
 class EmailNotifier:
@@ -26,6 +29,13 @@ class EmailNotifier:
             "yes",
             "on",
         }
+        self.use_ssl = env.get("SMTP_USE_SSL", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        self.timeout = int(env.get("SMTP_TIMEOUT", "30") or 30)
 
     @property
     def configured(self) -> bool:
@@ -59,9 +69,21 @@ class EmailNotifier:
             lines.append("")
         message.set_content("\n".join(lines))
 
-        with smtplib.SMTP(self.host, self.port, timeout=30) as smtp:
-            if self.use_tls:
-                smtp.starttls()
-            if self.user:
-                smtp.login(self.user, self.password)
-            smtp.send_message(message)
+        try:
+            if self.use_ssl:
+                smtp_context = smtplib.SMTP_SSL(
+                    self.host, self.port, timeout=self.timeout
+                )
+            else:
+                smtp_context = smtplib.SMTP(
+                    self.host, self.port, timeout=self.timeout
+                )
+            with smtp_context as smtp:
+                if self.use_tls and not self.use_ssl:
+                    smtp.starttls()
+                if self.user:
+                    smtp.login(self.user, self.password)
+                smtp.send_message(message)
+            logger.info("Email sent")
+        except (OSError, smtplib.SMTPException) as exc:
+            raise RuntimeError(f"SMTP {self.host}:{self.port} : {exc}") from exc
