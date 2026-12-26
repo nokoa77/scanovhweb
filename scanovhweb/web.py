@@ -1,12 +1,23 @@
 import html
 import json
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
+from .llm import LLMClient
 from .manager import ScanManager
-from .models import ReferenceConfig
+from .models import Filters, ReferenceConfig
 from .notifier import EmailNotifier
 from .storage import StateStore
+
+PAGE_CSS = """
+:root{--yellow:#F7D02C;--red:#EE1515;--blue:#2A75BB}
+body{font-family:system-ui,sans-serif;margin:2rem;background:#f6f7f9;color:#17202a}
+main{max-width:1400px;margin:auto}.card{background:white;padding:1rem;margin:1rem 0;border-radius:8px;box-shadow:0 1px 3px #0001}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.7rem}label{display:block;font-size:.9rem}input,select{width:100%;padding:.4rem;box-sizing:border-box}
+button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer;background:var(--yellow);color:#17202a;border:1px solid var(--red)}
+h1{color:var(--red)}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.55rem;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:var(--yellow)}tr.new{background:#FFF4CC}.error{color:#B00020}.warning{color:#8A5A00}small{color:#667085}a{color:var(--blue)}.iso{background:#FFF8D6}
+"""
 
 
 def _escape(value) -> str:
@@ -32,13 +43,34 @@ def _availability_label(value: str) -> str:
     return value
 
 
-def _render_report(report: dict, reference: ReferenceConfig) -> str:
+def _format_scan_date(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return datetime.fromisoformat(value).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _source(report: dict) -> str:
+    return "automatique" if report.get("auto") else "manuel"
+
+
+def _selected(condition: bool) -> str:
+    return "selected" if condition else ""
+
+
+def _render_report(report: dict, reference: ReferenceConfig, index: int, force_full: bool = False) -> str:
+    if report.get("identical") and not force_full:
+        return f"""<section class="card iso">
+<p><strong>ISO</strong> — scan identique au précédent. <a href="/scans/{index}">Voir le détail</a></p>
+</section>"""
+
     variants = report.get("variants", [])
     new_keys = set(report.get("new_keys", []))
-    source = "automatique" if report.get("auto") else "manuel"
     parts = [
         f"""<section class="card">
-<h2>Résultats — {_escape(report.get('scanned_at', ''))} ({source})</h2>
+<h2>Résultats — {_escape(_format_scan_date(report.get('scanned_at', '')))} ({_source(report)})</h2>
 <p>{len(variants)} variante(s) commandable(s).</p>
 """
     ]
@@ -47,7 +79,7 @@ def _render_report(report: dict, reference: ReferenceConfig) -> str:
         parts.append(
             """<table><thead><tr>
 <th>Serveur</th><th>CPU</th><th>RAM</th><th>Disques</th><th>Ville</th>
-<th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Lien</th>
+<th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Analyse LLM</th><th>Lien</th>
 </tr></thead><tbody>"""
         )
         for variant in variants:
@@ -69,6 +101,7 @@ def _render_report(report: dict, reference: ReferenceConfig) -> str:
 <td>{_escape(_availability_label(variant.get('availability', '')))}</td>
 <td>{_price(price_ttc)}</td>
 <td>{difference}</td>
+<td>{_escape(variant.get('llm_analysis') or '—')}</td>
 <td><a href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir</a></td>
 </tr>"""
             )
@@ -86,26 +119,54 @@ def _render_report(report: dict, reference: ReferenceConfig) -> str:
     return "".join(parts)
 
 
-def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNotifier) -> str:
+def _page(title: str, content: str) -> str:
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_escape(title)}</title><style>{PAGE_CSS}</style></head>
+<body><main><h1>{_escape(title)}</h1>{content}</main></body></html>"""
+
+
+def render_archives(store: StateStore) -> str:
+    history = store.scan_history()
+    rows = []
+    for index, report in enumerate(history):
+        rows.append(
+            f"""<tr><td>{index}</td><td>{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
+<td>{_source(report)}</td><td>{len(report.get('variants', []))}</td>
+<td>{'ISO' if report.get('identical') else ''}</td><td><a href="/scans/{index}">Détail</a></td></tr>"""
+        )
+    content = f"""<p><a href="/">Retour à l’accueil</a></p>
+<table><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Variantes</th><th>ISO</th><th>Détail</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table>"""
+    return _page("Archives des scans", content)
+
+
+def render_scan_detail(store: StateStore, index: int) -> str:
+    history = store.scan_history()
+    if index < 0 or index >= len(history):
+        raise IndexError(index)
+    content = f"""<p><a href="/">Retour à l’accueil</a> · <a href="/archives">Archives des scans</a></p>
+{_render_report(history[index], store.reference(), index, force_full=True)}"""
+    return _page("Détail du scan", content)
+
+
+def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNotifier, llm: LLMClient | None = None) -> str:
     reference = store.reference()
     error = store.last_error()
     last_auto_scan = store.last_auto_scan()
     progress = store.scan_progress()
     history = store.scan_history()
+    active_filter = store.active_filter()
+    custom_filters = store.custom_filters()
 
     parts = [
-        """<!doctype html>
+        f"""<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>scanovhweb</title>
-<style>
-body{font-family:system-ui,sans-serif;margin:2rem;background:#f6f7f9;color:#17202a}
-main{max-width:1400px;margin:auto}.card{background:white;padding:1rem;margin:1rem 0;border-radius:8px;box-shadow:0 1px 3px #0001}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.7rem}label{display:block;font-size:.9rem}input{width:100%;padding:.4rem;box-sizing:border-box}
-button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.55rem;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:#eef1f4}tr.new{background:#fff4cc}.error{color:#b00020}.warning{color:#8a5a00}small{color:#667085}a{color:#0645ad}
-</style>
+<style>{PAGE_CSS}</style>
 </head>
 <body><main>
 <h1>scanovhweb</h1>
@@ -135,8 +196,29 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
 </section>"""
     )
 
+    options = [
+        f'<option value="france_8_16" {_selected(active_filter.id == "france_8_16")}>France + 8c/16t</option>',
+        f'<option value="france_all" {_selected(active_filter.id == "france_all")}>Tous les serveurs France</option>',
+    ]
+    for custom_filter in custom_filters:
+        options.append(
+            f'<option value="{_escape(custom_filter.id)}" {_selected(active_filter.id == custom_filter.id)}>{_escape(custom_filter.name)}</option>'
+        )
+    llm_status = "activé" if llm and llm.enabled else "désactivé"
     parts.append(
-        '<section class="card"><p>filtre 8c/16t appliqué par défaut</p></section>'
+        f"""<section class="card">
+<h2>Filtres</h2>
+<p>Filtre actif : <strong>{_escape(active_filter.name)}</strong></p>
+<form method="post" action="/filters/select">
+<select name="filter_id">{''.join(options)}</select>
+<button type="submit">Appliquer le filtre</button>
+</form>
+<form method="post" action="/filters/generate">
+<input name="description" placeholder="ex : sélectionne les serveurs en Allemagne" required>
+<button type="submit">Générer avec le LLM</button>
+</form>
+<p>{len(custom_filters)}/5 filtres personnalisés. LLM : {llm_status}.</p>
+</section>"""
     )
 
     if manager.scanning:
@@ -157,8 +239,11 @@ button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer}table{border-collapse:
     if not history:
         parts.append('<section class="card">Lancez un scan pour actualiser les disponibilités.</section>')
     else:
-        for report in reversed(history):
-            parts.append(_render_report(report, reference))
+        start = max(0, len(history) - 10)
+        for index in range(len(history) - 1, start - 1, -1):
+            parts.append(_render_report(history[index], reference, index))
+        if len(history) > 10:
+            parts.append('<p><a href="/archives">Archives des scans</a></p>')
 
     if manager.scanning:
         parts.append(
@@ -207,9 +292,20 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                     "warnings": report.get("warnings", []),
                 }
             )
+        elif path == "/archives":
+            self._html(render_archives(self.server.store))
+        elif path.startswith("/scans/"):
+            try:
+                index = int(path.rsplit("/", 1)[-1])
+                self._html(render_scan_detail(self.server.store, index))
+            except (ValueError, IndexError):
+                self.send_error(404)
         elif path == "/":
             content = render_dashboard(
-                self.server.store, self.server.manager, self.server.notifier
+                self.server.store,
+                self.server.manager,
+                self.server.notifier,
+                self.server.llm,
             )
             self._html(content)
         else:
@@ -241,6 +337,21 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
         elif path == "/scan":
             self.server.manager.start_scan()
             self._redirect()
+        elif path == "/filters/select":
+            filter_id = form.get("filter_id", ["france_8_16"])[0]
+            self.server.store.set_active_filter(filter_id)
+            self._redirect()
+        elif path == "/filters/generate":
+            description = form.get("description", [""])[0]
+            try:
+                if not self.server.llm or not self.server.llm.enabled:
+                    raise RuntimeError("LLM non configuré : renseignez LLM_API_KEY dans .env")
+                filter = self.server.llm.generate_filter(description)
+                self.server.store.save_custom_filter(filter)
+                self.server.store.set_active_filter(filter.id)
+            except Exception as exc:
+                self.server.store.set_error(str(exc))
+            self._redirect()
         else:
             self.send_error(404)
 
@@ -269,8 +380,9 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
 class ScanHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store: StateStore, manager: ScanManager, notifier: EmailNotifier):
+    def __init__(self, address, store: StateStore, manager: ScanManager, notifier: EmailNotifier, llm: LLMClient):
         self.store = store
         self.manager = manager
         self.notifier = notifier
+        self.llm = llm
         super().__init__(address, ScanRequestHandler)

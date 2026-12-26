@@ -5,9 +5,12 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 ## Fonctionnalités
 
 - Configuration d’un serveur de référence avec prix TTC et caractéristiques, sauvegardée dans `data/state.json`.
-- Filtre **8 cœurs / 16 threads** appliqué par défaut.
+- Filtres : **France + 8c/16t** par défaut, **tous les serveurs France**, et jusqu’à 5 filtres personnalisés générés par LLM.
 - Scan manuel et scans automatiques à **9h, 12h, 15h et 18h**, heure locale du serveur.
-- Historique de tous les scans, persisté dans `data/state.json`.
+- Historique de tous les scans, persisté dans `data/state.json` ; l’accueil n’affiche que les 10 derniers scans et les anciens sont dans `/archives`.
+- Mention **ISO** pour un scan identique au précédent, avec lien vers le détail complet.
+- Dates des scans affichées sans les secondes.
+- Analyse LLM des différences avec le serveur de référence dans une colonne dédiée.
 - Notification email des nouvelles offres disponibles via les paramètres SMTP de `.env`.
 - Tableau avec colonnes RAM et disques, une ligne par variante de configuration et prix TTC récurrent total (plan + options RAM/disques).
 - Comparaison du prix TTC de chaque variante avec le serveur de référence.
@@ -44,14 +47,30 @@ python3 -m scanovhweb
 
 Copiez `.env.example` vers `.env` et renseignez `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` et `SMTP_TO`. Activez ensuite `EMAIL_ENABLED=true`.
 
+## LLM (Mistral par défaut)
+
+Renseignez `LLM_API_KEY` dans `.env`. `LLM_BASE_URL` et `LLM_MODEL` sont configurables ; les valeurs par défaut sont celles de Mistral. Sans clé API, les fonctions LLM sont désactivées.
+
 ## API locale
 
 - `/api/status` : état du scan, progression et erreur éventuelle.
 - `/api/servers` : variantes du dernier scan.
 - `/api/report` : rapport complet du dernier scan.
 - `/api/history` : historique de tous les scans.
+- `/archives` : page des archives des scans.
+- `/scans/<index>` : détail d’un scan.
 
 Pendant un scan, la page se recharge automatiquement à sa fin.
+
+## Publication GHCR
+
+Sur une machine avec Docker et un token GitHub ayant le droit `write:packages` :
+
+```bash
+docker build -t ghcr.io/nokoa77/scanovhweb:latest .
+echo "$GITHUB_TOKEN" | docker login ghcr.io -u nokoa77 --password-stdin
+docker push ghcr.io/nokoa77/scanovhweb:latest
+```
 
 ## Tests
 

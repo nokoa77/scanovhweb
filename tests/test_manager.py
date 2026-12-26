@@ -4,6 +4,7 @@ from pathlib import Path
 
 from scanovhweb.manager import ScanManager
 from scanovhweb.models import OfferVariant
+from scanovhweb.notifier import EmailNotifier
 from scanovhweb.storage import StateStore
 
 
@@ -46,6 +47,13 @@ class FakeNotifier:
         self.sent.append(variants)
 
 
+class FakeLLM:
+    enabled = True
+
+    def analyze_variant(self, reference, variant):
+        return "Analyse test"
+
+
 class ManagerTests(unittest.TestCase):
     def test_only_new_variants_trigger_email(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -71,6 +79,22 @@ class ManagerTests(unittest.TestCase):
 
             manager._run(auto=True)
             self.assertTrue(store.report()["auto"])
+
+    def test_llm_analysis_and_identical_scan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            client = FakeClient([make_variant("one")])
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client, notifier, FakeLLM())
+
+            manager._run()
+            self.assertEqual(
+                store.report()["variants"][0]["llm_analysis"], "Analyse test"
+            )
+            self.assertFalse(store.report()["identical"])
+
+            manager._run()
+            self.assertTrue(store.report()["identical"])
 
 
 if __name__ == "__main__":

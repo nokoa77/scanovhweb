@@ -12,7 +12,7 @@ class StorageTests(unittest.TestCase):
             path = Path(temporary) / "state.json"
             store = StateStore(path)
             self.assertEqual(store.reference().price_ttc, 42.76)
-            self.assertTrue(store.filters().cores_8_16)
+            self.assertEqual(store.active_filter().id, "france_8_16")
 
             reference = ReferenceConfig(
                 cores=8,
@@ -24,7 +24,16 @@ class StorageTests(unittest.TestCase):
                 price_ttc=77.99,
             )
             store.save_reference(reference)
-            store.save_filters(Filters(cores_8_16=False, under_60=True))
+            custom_filter = Filters(
+                id="de",
+                name="Serveurs en Allemagne",
+                countries=["DE"],
+                cores=None,
+                threads=None,
+                custom=True,
+            )
+            store.save_custom_filter(custom_filter)
+            store.set_active_filter("de")
             store.save_scan(
                 {
                     "scanned_at": "now",
@@ -49,8 +58,8 @@ class StorageTests(unittest.TestCase):
             reloaded = StateStore(path)
             self.assertEqual(reloaded.reference().ram_gb, 64)
             self.assertEqual(reloaded.reference().price_ttc, 77.99)
-            self.assertTrue(reloaded.filters().under_60)
-            self.assertFalse(reloaded.filters().cores_8_16)
+            self.assertEqual(reloaded.active_filter().name, "Serveurs en Allemagne")
+            self.assertEqual(reloaded.custom_filters()[0].countries, ["DE"])
             self.assertEqual(reloaded.previous_keys(), {"a", "b"})
             self.assertEqual(
                 reloaded.last_auto_scan(), "2026-01-01T12:00:00+00:00"

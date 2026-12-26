@@ -10,6 +10,10 @@ PRICE_BLOCK_RE = re.compile(
 TAG_RE = re.compile(r"<[^>]+>")
 URL_RE = re.compile(r'href="?(https://eco\.ovhcloud\.com/fr/[^\s">]+)')
 CPU_RE = re.compile(r"(\d+)\s*c\s*/\s*(\d+)\s*t", re.IGNORECASE)
+FREQUENCY_RE = re.compile(
+    r"(\d+(?:[,.]\d+)?)\s*GHz\s*/\s*(\d+(?:[,.]\d+)?)\s*GHz",
+    re.IGNORECASE,
+)
 
 
 def _text(value: str) -> str:
@@ -50,7 +54,9 @@ def parse_catalog(document: str) -> list[CatalogOffer]:
             continue
         product_id = product_match.group(1)
 
-        cpu_match = CPU_RE.search(_text(block))
+        text = _text(block)
+        cpu_match = CPU_RE.search(text)
+        frequency_match = FREQUENCY_RE.search(text)
         url_match = URL_RE.search(block)
         if not cpu_match or not url_match:
             continue
@@ -58,6 +64,9 @@ def parse_catalog(document: str) -> list[CatalogOffer]:
         product_parts = product_id.split("-|-", 1)
         name = product_parts[0]
         cpu_model = product_parts[1].replace("-", " ") if len(product_parts) > 1 else ""
+        cpu_frequency = ""
+        if frequency_match:
+            cpu_frequency = f"{frequency_match.group(1)}-{frequency_match.group(2)}"
         plan_prices: dict[str, dict[str, float | None]] = {}
         price_blocks = list(PRICE_BLOCK_RE.finditer(block))
         cta_match = re.search(r'<div class="ods-card--all-server__cta"', block)
@@ -90,6 +99,7 @@ def parse_catalog(document: str) -> list[CatalogOffer]:
                 threads=int(cpu_match.group(2)),
                 page_url=html_module.unescape(url_match.group(1)),
                 plan_prices=plan_prices,
+                cpu_frequency=cpu_frequency,
             )
         )
 
