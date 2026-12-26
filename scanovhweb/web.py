@@ -12,6 +12,7 @@ from .manager import ScanManager
 from .models import Filters, ReferenceConfig
 from .notifier import EmailNotifier
 from .storage import StateStore
+from .timezone import get_timezone
 
 PAGE_CSS = """
 :root{--yellow:#F7D02C;--red:#EE1515;--blue:#2A75BB}
@@ -63,7 +64,13 @@ def _format_scan_date(value: str) -> str:
     if not value:
         return ""
     try:
-        return datetime.fromisoformat(value).strftime("%Y-%m-%d %H:%M")
+        parsed = datetime.fromisoformat(value)
+        timezone = get_timezone()
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone)
+        else:
+            parsed = parsed.astimezone(timezone)
+        return parsed.strftime("%Y-%m-%d %H:%M")
     except (TypeError, ValueError):
         return str(value)
 
@@ -190,6 +197,7 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     history = store.scan_history()
     active_filter = store.active_filter()
     custom_filters = store.custom_filters()
+    timezone = get_timezone()
 
     parts = [
         f"""<!doctype html>
@@ -202,7 +210,7 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 </head>
 <body><main>
 <h1>scanovhweb</h1>
-<p>Application locale loopback-only. Scans automatiques à 9h, 12h, 15h et 18h (heure locale du serveur).</p>
+<p>Application locale loopback-only. Scans automatiques à 9h, 12h, 15h et 18h (fuseau {_escape(timezone.key)}).</p>
 <p>Historique des scans, du plus récent au plus ancien.</p>
 """
     ]
@@ -261,10 +269,10 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     parts.append(
         f"""<section class="card">
 <form method="post" action="/scan"><button type="submit" {disabled}>Lancer un scan</button></form>
-<p>{status}</p>
+<p id="scan-progress" aria-live="polite">{status}</p>
 <p>Notifications email : {'activées' if notifier.enabled else 'désactivées'}.
 {'SMTP incomplet.' if notifier.enabled and not notifier.configured else ''}</p>
-<p>Dernier scan automatique : {_escape(last_auto_scan or 'jamais')}</p>
+<p>Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_auto_scan else 'jamais')}</p>
 </section>"""
     )
 
@@ -283,9 +291,13 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 const checkScanStatus = async () => {
   const response = await fetch('/api/status', {cache: 'no-store'});
   const status = await response.json();
+  const progressElement = document.getElementById('scan-progress');
   if (!status.scanning) {
     window.location.reload();
   } else {
+    if (progressElement) {
+      progressElement.textContent = 'Scan en cours… ' + (status.progress || '');
+    }
     setTimeout(checkScanStatus, 2000);
   }
 };

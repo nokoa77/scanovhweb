@@ -6,10 +6,11 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 
 - Configuration d’un serveur de référence avec prix TTC et caractéristiques, sauvegardée dans `data/state.json`.
 - Filtres : **France + 8c/16t** par défaut, **tous les serveurs France**, et jusqu’à 5 filtres personnalisés générés par LLM.
-- Scan manuel et scans automatiques à **9h, 12h, 15h et 18h**, heure locale du serveur.
+- Scan manuel et scans automatiques à **9h, 12h, 15h et 18h**, avec **Europe/Paris** comme fuseau par défaut.
 - Historique de tous les scans, persisté dans `data/state.json` ; l’accueil n’affiche que les 10 derniers scans et les anciens sont dans `/archives`.
 - Mention **ISO** pour un scan identique au précédent, avec lien vers le détail complet.
-- Dates des scans affichées sans les secondes.
+- Dates des scans converties dans le fuseau configuré et affichées sans les secondes.
+- Progression pendant le scan en **5 étapes**, actualisée automatiquement dans la page.
 - Analyse LLM des différences avec le serveur de référence dans une colonne dédiée.
 - Notification email des nouvelles offres disponibles via les paramètres SMTP de `.env`.
 - Tableau avec colonnes RAM, disques, fréquences CPU base/max, prix TTC récurrent total (plan + options RAM/disques) et analyse LLM.
@@ -43,6 +44,10 @@ docker run --rm --network host --env-file .env -v "$PWD/data:/data" scanovhweb
 python3 -m scanovhweb
 ```
 
+## Fuseau horaire
+
+Le fuseau utilisé pour les scans automatiques, les dates et le dernier scan automatique est configurable avec `APP_TIMEZONE` dans `.env`. La valeur par défaut est `Europe/Paris` ; utilisez un fuseau IANA comme `Europe/Paris`, `Europe/London` ou `UTC`.
+
 ## Emails
 
 Copiez `.env.example` vers `.env` et renseignez `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` et `SMTP_TO`. Activez ensuite `EMAIL_ENABLED=true`.
@@ -67,7 +72,7 @@ Renseignez `LLM_API_KEY` dans `.env`. `LLM_BASE_URL` et `LLM_MODEL` sont configu
 - `/archives` : page des archives des scans.
 - `/scans/<index>` : détail d’un scan.
 
-Pendant un scan, la page se recharge automatiquement à sa fin.
+Pendant un scan, la progression en 5 étapes est actualisée toutes les 2 secondes et la page se recharge automatiquement à sa fin.
 
 ## Publication GHCR
 

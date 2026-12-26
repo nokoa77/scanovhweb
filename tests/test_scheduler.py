@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from scanovhweb.scheduler import ScanScheduler
 
@@ -17,6 +18,15 @@ class SchedulerTests(unittest.TestCase):
         )
         self.assertIsNone(ScanScheduler.slot_for(datetime(2026, 1, 1, 10, 0)))
         self.assertIsNone(ScanScheduler.slot_for(datetime(2026, 1, 1, 19, 0)))
+
+    def test_same_slot_compares_instants_across_timezones(self):
+        slot = datetime(2026, 1, 1, 9, tzinfo=ZoneInfo("Europe/Paris"))
+        self.assertTrue(
+            ScanScheduler._same_slot(slot, "2026-01-01T08:00:00+00:00")
+        )
+        self.assertFalse(
+            ScanScheduler._same_slot(slot, "2026-01-01T09:00:00+00:00")
+        )
 
 
 if __name__ == "__main__":
