@@ -11,7 +11,7 @@ class LLMClient:
         env = env if env is not None else os.environ
         self.api_key = env.get("LLM_API_KEY", "")
         self.base_url = env.get("LLM_BASE_URL", "https://api.mistral.ai/v1").rstrip("/")
-        self.model = env.get("LLM_MODEL", "mistral-small-latest")
+        self.model = env.get("LLM_MODEL", "mistral-large-latest")
         self.timeout = int(env.get("LLM_TIMEOUT", "60") or 60)
 
     @property
@@ -90,10 +90,16 @@ class LLMClient:
     def analyze_variant(self, reference: ReferenceConfig, variant: OfferVariant) -> str:
         if variant.price_ttc is not None:
             price_text = f"{variant.price_ttc:.2f} € TTC/mois"
-            delta_text = f"{variant.price_ttc - reference.price_ttc:+.2f} €"
+            delta = variant.price_ttc - reference.price_ttc
+            delta_text = f"{delta:+.2f} €"
+            if reference.price_ttc > 0:
+                delta_percent_text = f"{delta / reference.price_ttc * 100:+.0f} %"
+            else:
+                delta_percent_text = "inconnu"
         else:
             price_text = "prix inconnu"
             delta_text = "inconnu"
+            delta_percent_text = "inconnu"
 
         user_prompt = f"""Configuration de référence :
 - {reference.cores} cœurs / {reference.threads} threads
@@ -111,7 +117,9 @@ Variante OVHcloud :
 - {price_text}, écart {delta_text}
 
 Préferences de l'utilisateur : il veut surtout augmenter la RAM et le stockage,
-accepter un peu moins de fréquence CPU, et est prêt à payer un peu plus cher.
+accepter un peu moins de fréquence CPU.
+Budget mensuel par rapport à la référence : +30 % est acceptable, +50 % est limite,
+au-delà de +75 % c'est trop cher. Variation de cette variante : {delta_percent_text}.
 
 Réponds en français en une phrase courte qui résume si cette variante est intéressante,
 en mentionnant le prix et les bénéfices."""

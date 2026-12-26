@@ -22,7 +22,11 @@ def main() -> None:
     notifier = EmailNotifier(os.environ)
     llm = LLMClient(os.environ)
     manager = ScanManager(store, OVHClient(), notifier, llm)
-    server = ScanHTTPServer((host, port), store, manager, notifier, llm)
+    username = os.environ.get("APP_USERNAME", "admin")
+    password = os.environ.get("APP_PASSWORD", "NASC")
+    server = ScanHTTPServer(
+        (host, port), store, manager, notifier, llm, username, password
+    )
     scheduler = ScanScheduler(manager, store)
 
     if os.environ.get("SCANOVHWEB_SCHEDULER", "true").lower() not in {
