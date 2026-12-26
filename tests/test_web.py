@@ -5,7 +5,7 @@ from pathlib import Path
 from scanovhweb.manager import ScanManager
 from scanovhweb.notifier import EmailNotifier
 from scanovhweb.storage import StateStore
-from scanovhweb.web import render_dashboard
+from scanovhweb.web import render_archives, render_dashboard, render_scan_detail
 
 
 def make_variant() -> dict:
@@ -24,6 +24,7 @@ def make_variant() -> dict:
         "price_ht": 64.99,
         "price_ttc": 77.99,
         "page_url": "https://eco.ovhcloud.com/fr/rise/rise-2/",
+        "llm_analysis": "Ce serveur est intéressant.",
     }
 
 
@@ -49,6 +50,8 @@ class WebTests(unittest.TestCase):
             self.assertIn("32 Go", dashboard)
             self.assertIn("2 × 512 Go NVMe", dashboard)
             self.assertIn("77,99 €", dashboard)
+            self.assertIn("Analyse LLM", dashboard)
+            self.assertIn("Ce serveur est intéressant.", dashboard)
 
     def test_scanning_dashboard_includes_status_polling(self):
         class FakeManager:
@@ -83,9 +86,94 @@ class WebTests(unittest.TestCase):
             manager = ScanManager(store, client=None, notifier=notifier)
             dashboard = render_dashboard(store, manager, notifier)
 
-            self.assertIn("filtre 8c/16t appliqué par défaut", dashboard)
-            self.assertNotIn('action="/filters"', dashboard)
+            self.assertIn("France + 8c/16t", dashboard)
+            self.assertIn("Tous les serveurs France", dashboard)
+            self.assertIn('action="/filters/select"', dashboard)
             self.assertLess(dashboard.index("second"), dashboard.index("first"))
+
+
+    def test_scan_date_has_no_seconds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_scan(
+                {
+                    "scanned_at": "2026-12-25T23:21:59.123456+00:00",
+                    "auto": False,
+                    "identical": False,
+                    "variants": [],
+                    "warnings": [],
+                    "new_keys": [],
+                },
+                set(),
+            )
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client=None, notifier=notifier)
+            dashboard = render_dashboard(store, manager, notifier)
+
+            self.assertIn("2026-12-25 23:21", dashboard)
+            self.assertNotIn("23:21:59", dashboard)
+
+    def test_identical_scan_and_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            variant = make_variant()
+            store.save_scan(
+                {
+                    "scanned_at": "first",
+                    "auto": False,
+                    "identical": False,
+                    "variants": [variant],
+                    "warnings": [],
+                    "new_keys": [],
+                },
+                {variant["key"]},
+            )
+            store.save_scan(
+                {
+                    "scanned_at": "second",
+                    "auto": False,
+                    "identical": True,
+                    "variants": [variant],
+                    "warnings": [],
+                    "new_keys": [],
+                },
+                {variant["key"]},
+            )
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client=None, notifier=notifier)
+            dashboard = render_dashboard(store, manager, notifier)
+
+            self.assertIn("ISO", dashboard)
+            self.assertIn("/scans/1", dashboard)
+            archives = render_archives(store)
+            self.assertIn("Archives des scans", archives)
+            self.assertIn("/scans/0", archives)
+            detail = render_scan_detail(store, 1)
+            self.assertIn("RISE-2", detail)
+
+    def test_homepage_limits_history_to_ten_scans(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            for index in range(12):
+                store.save_scan(
+                    {
+                        "scanned_at": f"scan-{index}",
+                        "auto": False,
+                        "identical": False,
+                        "variants": [],
+                        "warnings": [],
+                        "new_keys": [],
+                    },
+                    set(),
+                )
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client=None, notifier=notifier)
+            dashboard = render_dashboard(store, manager, notifier)
+
+            self.assertIn("scan-11", dashboard)
+            self.assertNotIn("scan-0", dashboard)
+            self.assertIn("/archives", dashboard)
+            self.assertIn("scan-0", render_archives(store))
 
 
 if __name__ == "__main__":

@@ -101,7 +101,7 @@ class OVHTests(unittest.TestCase):
         )
         messages = []
         variants, warnings = client.scan(
-            Filters(cores_8_16=True, under_60=False), progress=messages.append
+            Filters(), progress=messages.append
         )
 
         self.assertTrue(any("RISE-2" in message for message in messages))
@@ -117,13 +117,15 @@ class OVHTests(unittest.TestCase):
         self.assertEqual(variant.price_ttc, 89.99)
         self.assertEqual(variant.availability, "1H-low")
 
-        expensive_only, _ = client.scan(Filters(cores_8_16=False, under_60=True))
+        expensive_only, _ = client.scan(
+            Filters(cores=None, threads=None, max_price_ttc=60)
+        )
         self.assertEqual(expensive_only, [])
 
 
     def test_under_60_filter_uses_total_variant_price(self):
         offer = SimpleNamespace(cores=4, threads=8)
-        filters = Filters(cores_8_16=False, under_60=True)
+        filters = Filters(cores=None, threads=None, max_price_ttc=60)
 
         self.assertTrue(
             OVHClient._variant_matches_filters(
@@ -135,6 +137,43 @@ class OVHTests(unittest.TestCase):
                 offer, {"ht": 60.0, "ttc": 72.0}, filters
             )
         )
+
+
+    def test_country_filter(self):
+        def fetcher(url: str) -> bytes:
+            if "order/catalog/public/eco" in url:
+                return b'{"plans": [], "addons": []}'
+            if url == CATALOG_URL:
+                return CATALOG_HTML.encode("utf-8")
+            if "datacenter/availabilities" in url:
+                return json.dumps(
+                    [
+                        {
+                            "fqn": FQN,
+                            "planCode": "24rise02-v2",
+                            "datacenters": [
+                                {"availability": "available", "datacenter": "gra"},
+                                {"availability": "available", "datacenter": "fra"},
+                            ],
+                        }
+                    ]
+                ).encode("utf-8")
+            if "/fqn/" in url:
+                return json.dumps(
+                    [{"availability": "available", "quantity": 1}]
+                ).encode("utf-8")
+            raise AssertionError(url)
+
+        client = OVHClient(
+            catalog_url=CATALOG_URL,
+            api_base_url=API_BASE_URL,
+            fetcher=fetcher,
+        )
+        france, _ = client.scan(Filters())
+        self.assertEqual([variant.location for variant in france], ["Gravelines"])
+
+        germany, _ = client.scan(Filters(countries=["DE"]))
+        self.assertEqual([variant.location for variant in germany], ["Frankfurt"])
 
 
 if __name__ == "__main__":

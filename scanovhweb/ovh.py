@@ -13,6 +13,21 @@ LOCATIONS = {
     "sbg": "Strasbourg",
     "par": "Paris",
     "eu-west-par-a": "Paris",
+    "fra": "Frankfurt",
+    "hil": "Hilden",
+    "lon": "Londres",
+    "waw": "Varsovie",
+}
+COUNTRIES = {
+    "gra": "FR",
+    "rbx": "FR",
+    "sbg": "FR",
+    "par": "FR",
+    "eu-west-par-a": "FR",
+    "fra": "DE",
+    "hil": "DE",
+    "lon": "GB",
+    "waw": "PL",
 }
 
 
@@ -30,14 +45,19 @@ def _format_size(size_gb: int) -> str:
     return f"{size_gb} Go"
 
 
+def ram_gb_from_fqn(fqn: str) -> float | None:
+    match = re.search(r"\.ram-(\d+(?:[.,]\d+)?)(g|tb)", fqn, re.IGNORECASE)
+    if not match:
+        return None
+    value = float(match.group(1).replace(",", "."))
+    if match.group(2).lower() == "tb":
+        value *= 1024
+    return value
+
+
 def parse_configuration(fqn: str) -> tuple[str, str]:
-    ram = "Non précisé"
-    ram_match = re.search(r"\.ram-(\d+(?:[.,]\d+)?)(g|tb)", fqn, re.IGNORECASE)
-    if ram_match:
-        value = float(ram_match.group(1).replace(",", "."))
-        if ram_match.group(2).lower() == "tb":
-            value *= 1024
-        ram = f"{value:g} Go".replace(".", ",")
+    ram_value = ram_gb_from_fqn(fqn)
+    ram = f"{ram_value:g} Go".replace(".", ",") if ram_value is not None else "Non précisé"
 
     disks: list[str] = []
     for disk_match in re.finditer(r"(\d+)x(\d+)(nvme|sa)?", fqn, re.IGNORECASE):
@@ -95,26 +115,37 @@ class OVHClient:
         )
 
     @staticmethod
-    def _is_8_16(offer) -> bool:
-        return offer.cores == 8 and offer.threads == 16
+    def _cpu_matches(offer, filters: Filters) -> bool:
+        if filters.cores is not None and offer.cores != filters.cores:
+            return False
+        if filters.threads is not None and offer.threads != filters.threads:
+            return False
+        return True
 
     @classmethod
     def _plan_matches_filters(cls, offer, prices, filters: Filters) -> bool:
-        if not filters.cores_8_16 and not filters.under_60:
-            return cls._is_8_16(offer)
-        if filters.cores_8_16 and cls._is_8_16(offer):
-            return True
-        price_ttc = prices.get("ttc")
-        return bool(filters.under_60 and (price_ttc is None or price_ttc < 60))
+        if not cls._cpu_matches(offer, filters):
+            return False
+        if filters.max_price_ttc is not None:
+            base_ttc = prices.get("ttc")
+            if base_ttc is not None and base_ttc >= filters.max_price_ttc:
+                return False
+        return True
 
     @classmethod
-    def _variant_matches_filters(cls, offer, prices, filters: Filters) -> bool:
-        if not filters.cores_8_16 and not filters.under_60:
-            return cls._is_8_16(offer)
-        if filters.cores_8_16 and cls._is_8_16(offer):
-            return True
-        price_ttc = prices.get("ttc")
-        return bool(filters.under_60 and price_ttc is not None and price_ttc < 60)
+    def _variant_matches_filters(
+        cls, offer, prices, filters: Filters, ram_gb: float | None = None
+    ) -> bool:
+        if not cls._cpu_matches(offer, filters):
+            return False
+        if filters.max_price_ttc is not None:
+            price_ttc = prices.get("ttc")
+            if price_ttc is None or price_ttc >= filters.max_price_ttc:
+                return False
+        if filters.min_ram_gb is not None:
+            if ram_gb is None or ram_gb < filters.min_ram_gb:
+                return False
+        return True
 
     def scan(
         self, filters: Filters, progress=None
@@ -149,21 +180,25 @@ class OVHClient:
                     if not fqn:
                         continue
                     ram, disks = parse_configuration(fqn)
+                    ram_gb = ram_gb_from_fqn(fqn)
                     configuration_prices = prices
                     if pricing_catalog is not None:
                         computed_prices = pricing_catalog.price_for_fqn(fqn)
                         if computed_prices is not None:
                             configuration_prices = computed_prices
                     if not self._variant_matches_filters(
-                        offer, configuration_prices, filters
+                        offer, configuration_prices, filters, ram_gb
                     ):
                         continue
                     for datacenter in configuration.get("datacenters", []):
                         datacenter_code = datacenter.get("datacenter", "")
                         location = LOCATIONS.get(datacenter_code)
-                        if not location or not is_orderable(
+                        country = COUNTRIES.get(datacenter_code)
+                        if not location or not country or not is_orderable(
                             datacenter.get("availability", "")
                         ):
+                            continue
+                        if filters.countries and country not in filters.countries:
                             continue
 
                         cache_key = f"{fqn}|{datacenter_code}"
@@ -204,6 +239,7 @@ class OVHClient:
                                 price_ht=configuration_prices.get("ht"),
                                 price_ttc=configuration_prices.get("ttc"),
                                 page_url=offer.page_url,
+                                cpu_frequency=offer.cpu_frequency,
                             )
                         )
 

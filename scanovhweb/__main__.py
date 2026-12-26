@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+from .llm import LLMClient
 from .manager import ScanManager
 from .notifier import EmailNotifier
 from .ovh import OVHClient
@@ -19,8 +20,9 @@ def main() -> None:
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
     store = StateStore(data_dir / "state.json")
     notifier = EmailNotifier(os.environ)
-    manager = ScanManager(store, OVHClient(), notifier)
-    server = ScanHTTPServer((host, port), store, manager, notifier)
+    llm = LLMClient(os.environ)
+    manager = ScanManager(store, OVHClient(), notifier, llm)
+    server = ScanHTTPServer((host, port), store, manager, notifier, llm)
     scheduler = ScanScheduler(manager, store)
 
     if os.environ.get("SCANOVHWEB_SCHEDULER", "true").lower() not in {

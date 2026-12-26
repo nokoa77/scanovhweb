@@ -17,6 +17,9 @@ class StateStore:
                 data = json.load(handle)
             if "scan_history" not in data:
                 data["scan_history"] = [data["report"]] if data.get("report") else []
+            data.setdefault("custom_filters", [])
+            data.setdefault("active_filter_id", "france_8_16")
+            data.setdefault("llm_analysis_cache", {})
             return data
         return {
             "reference": ReferenceConfig().to_dict(),
@@ -27,6 +30,9 @@ class StateStore:
             "last_auto_scan": None,
             "last_error": None,
             "scan_progress": None,
+            "custom_filters": [],
+            "active_filter_id": "france_8_16",
+            "llm_analysis_cache": {},
         }
 
     def _write(self) -> None:
@@ -53,6 +59,36 @@ class StateStore:
     def save_filters(self, filters: Filters) -> None:
         with self._lock:
             self.data["filters"] = filters.to_dict()
+            self._write()
+
+    def custom_filters(self) -> list[Filters]:
+        with self._lock:
+            return [Filters.from_dict(item) for item in self.data.get("custom_filters", [])]
+
+    def save_custom_filter(self, filter: Filters) -> None:
+        with self._lock:
+            filters = self.data.setdefault("custom_filters", [])
+            if len(filters) >= 5 and not any(item.get("id") == filter.id for item in filters):
+                raise ValueError("5 filtres personnalisés maximum")
+            filters[:] = [item for item in filters if item.get("id") != filter.id]
+            filters.append(filter.to_dict())
+            self._write()
+
+    def active_filter(self) -> Filters:
+        with self._lock:
+            active_id = self.data.get("active_filter_id", "france_8_16")
+            if active_id == "france_8_16":
+                return Filters.france_8_16()
+            if active_id == "france_all":
+                return Filters.france_all()
+            for item in self.data.get("custom_filters", []):
+                if item.get("id") == active_id:
+                    return Filters.from_dict(item)
+            return Filters.france_8_16()
+
+    def set_active_filter(self, filter_id: str) -> None:
+        with self._lock:
+            self.data["active_filter_id"] = filter_id
             self._write()
 
     def report(self) -> dict | None:
@@ -102,4 +138,13 @@ class StateStore:
     def set_scan_progress(self, message: str | None) -> None:
         with self._lock:
             self.data["scan_progress"] = message
+            self._write()
+
+    def llm_analysis_cache(self) -> dict:
+        with self._lock:
+            return dict(self.data.get("llm_analysis_cache", {}))
+
+    def save_llm_analysis_cache(self, cache: dict) -> None:
+        with self._lock:
+            self.data["llm_analysis_cache"] = cache
             self._write()

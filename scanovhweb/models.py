@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
@@ -30,14 +30,43 @@ class ReferenceConfig:
 
 @dataclass
 class Filters:
-    cores_8_16: bool = True
-    under_60: bool = False
+    id: str = "france_8_16"
+    name: str = "France + 8c/16t"
+    countries: list[str] = field(default_factory=lambda: ["FR"])
+    cores: int | None = 8
+    threads: int | None = 16
+    max_price_ttc: float | None = None
+    min_ram_gb: float | None = None
+    custom: bool = False
+
+    @classmethod
+    def france_8_16(cls) -> "Filters":
+        return cls()
+
+    @classmethod
+    def france_all(cls) -> "Filters":
+        return cls(
+            id="france_all",
+            name="Tous les serveurs France",
+            cores=None,
+            threads=None,
+        )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Filters":
+        cores = data.get("cores", 8)
+        threads = data.get("threads", 16)
+        max_price_ttc = data.get("max_price_ttc")
+        min_ram_gb = data.get("min_ram_gb")
         return cls(
-            cores_8_16=bool(data.get("cores_8_16", True)),
-            under_60=bool(data.get("under_60", False)),
+            id=str(data.get("id", "france_8_16")),
+            name=str(data.get("name", "France + 8c/16t")),
+            countries=[str(country) for country in data.get("countries", ["FR"])],
+            cores=int(cores) if cores is not None else None,
+            threads=int(threads) if threads is not None else None,
+            max_price_ttc=float(max_price_ttc) if max_price_ttc is not None else None,
+            min_ram_gb=float(min_ram_gb) if min_ram_gb is not None else None,
+            custom=bool(data.get("custom", False)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +82,7 @@ class CatalogOffer:
     threads: int
     page_url: str
     plan_prices: dict[str, dict[str, float | None]]
+    cpu_frequency: str = ""
 
 
 @dataclass
@@ -71,6 +101,8 @@ class OfferVariant:
     price_ht: float | None
     price_ttc: float | None
     page_url: str
+    cpu_frequency: str = ""
+    llm_analysis: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -83,11 +115,13 @@ class ScanReport:
     warnings: list[str]
     new_keys: list[str]
     auto: bool = False
+    identical: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "scanned_at": self.scanned_at,
             "auto": self.auto,
+            "identical": self.identical,
             "warnings": self.warnings,
             "new_keys": self.new_keys,
             "variants": [variant.to_dict() for variant in self.variants],
