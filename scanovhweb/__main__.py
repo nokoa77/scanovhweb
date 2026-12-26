@@ -8,11 +8,16 @@ from .notifier import EmailNotifier
 from .ovh import OVHClient
 from .scheduler import ScanScheduler
 from .storage import StateStore
+from .timezone import get_timezone
 from .web import ScanHTTPServer
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    try:
+        timezone = get_timezone()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
     host = os.environ.get("SCANOVHWEB_HOST", "127.0.0.1")
     if host not in {"127.0.0.1", "localhost"}:
         raise SystemExit(
@@ -29,7 +34,7 @@ def main() -> None:
     server = ScanHTTPServer(
         (host, port), store, manager, notifier, llm, username, password
     )
-    scheduler = ScanScheduler(manager, store)
+    scheduler = ScanScheduler(manager, store, tz=timezone)
 
     if os.environ.get("SCANOVHWEB_SCHEDULER", "true").lower() not in {
         "0",

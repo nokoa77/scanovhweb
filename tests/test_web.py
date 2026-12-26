@@ -1,11 +1,17 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scanovhweb.manager import ScanManager
 from scanovhweb.notifier import EmailNotifier
 from scanovhweb.storage import StateStore
-from scanovhweb.web import render_archives, render_dashboard, render_scan_detail
+from scanovhweb.web import (
+    _format_scan_date,
+    render_archives,
+    render_dashboard,
+    render_scan_detail,
+)
 
 
 def make_variant() -> dict:
@@ -71,6 +77,7 @@ class WebTests(unittest.TestCase):
             self.assertIn("Scan en cours", dashboard)
             self.assertIn("Vérification de RISE-2", dashboard)
             self.assertIn("/api/status", dashboard)
+            self.assertIn("progressElement.textContent", dashboard)
 
 
     def test_dashboard_shows_history_and_default_filter(self):
@@ -97,7 +104,7 @@ class WebTests(unittest.TestCase):
             self.assertLess(dashboard.index("second"), dashboard.index("first"))
 
 
-    def test_scan_date_has_no_seconds(self):
+    def test_scan_date_uses_paris_timezone_and_has_no_seconds(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
             store.save_scan(
@@ -115,8 +122,16 @@ class WebTests(unittest.TestCase):
             manager = ScanManager(store, client=None, notifier=notifier)
             dashboard = render_dashboard(store, manager, notifier)
 
-            self.assertIn("2026-12-25 23:21", dashboard)
+            self.assertIn("2026-12-26 00:21", dashboard)
             self.assertNotIn("23:21:59", dashboard)
+            self.assertIn("fuseau Europe/Paris", dashboard)
+
+    def test_scan_date_uses_configured_timezone(self):
+        value = "2026-07-01T10:00:00+00:00"
+        with patch.dict("os.environ", {"APP_TIMEZONE": "Europe/Paris"}):
+            self.assertEqual(_format_scan_date(value), "2026-07-01 12:00")
+        with patch.dict("os.environ", {"APP_TIMEZONE": "UTC"}):
+            self.assertEqual(_format_scan_date(value), "2026-07-01 10:00")
 
     def test_identical_scan_and_archives(self):
         with tempfile.TemporaryDirectory() as temporary:

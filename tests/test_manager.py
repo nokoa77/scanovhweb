@@ -37,6 +37,16 @@ class FakeClient:
         return self.variants, []
 
 
+class RecordingStore(StateStore):
+    def __init__(self, path):
+        self.progress_messages = []
+        super().__init__(path)
+
+    def set_scan_progress(self, message):
+        self.progress_messages.append(message)
+        super().set_scan_progress(message)
+
+
 class FakeNotifier:
     enabled = True
 
@@ -95,6 +105,32 @@ class ManagerTests(unittest.TestCase):
 
             manager._run()
             self.assertTrue(store.report()["identical"])
+
+    def test_scan_reports_five_steps(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = RecordingStore(Path(temporary) / "state.json")
+            manager = ScanManager(
+                store,
+                FakeClient([make_variant("one")]),
+                EmailNotifier({}),
+            )
+
+            manager._run()
+
+            steps = []
+            for message in store.progress_messages:
+                if not message.startswith("Étape "):
+                    continue
+                step = int(message.split()[1])
+                if step not in steps:
+                    steps.append(step)
+            self.assertEqual(steps, [1, 2, 3, 4, 5])
+            self.assertTrue(
+                any("Étape 1 sur 5" in message for message in store.progress_messages)
+            )
+            self.assertTrue(
+                any("Étape 5 sur 5" in message for message in store.progress_messages)
+            )
 
 
 if __name__ == "__main__":

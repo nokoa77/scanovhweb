@@ -1,6 +1,5 @@
 import json
 import logging
-from datetime import datetime
 from threading import Lock, Thread
 
 from .llm import LLMClient
@@ -8,11 +7,14 @@ from .models import ScanReport
 from .notifier import EmailNotifier
 from .ovh import OVHClient
 from .storage import StateStore
+from .timezone import now
 
 logger = logging.getLogger(__name__)
 
 
 class ScanManager:
+    SCAN_STEP_TOTAL = 5
+
     def __init__(
         self,
         store: StateStore,
@@ -27,6 +29,11 @@ class ScanManager:
         self._lock = Lock()
         self._thread: Thread | None = None
 
+    def _set_progress(self, step: int, message: str) -> None:
+        self.store.set_scan_progress(
+            f"Étape {step} sur {self.SCAN_STEP_TOTAL} — {message}"
+        )
+
     @property
     def scanning(self) -> bool:
         with self._lock:
@@ -36,7 +43,7 @@ class ScanManager:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return False
-            self.store.set_scan_progress("Scan en cours…")
+            self._set_progress(1, "Récupération et vérification des offres OVH…")
             logger.info("Scan started (auto=%s)", auto)
             self._thread = Thread(target=self._run, args=(auto,), daemon=True)
             self._thread.start()
@@ -44,13 +51,19 @@ class ScanManager:
 
     def _run(self, auto: bool = False) -> None:
         try:
+            self._set_progress(1, "Récupération et vérification des offres OVH…")
             variants, warnings = self.client.scan(
-                self.store.active_filter(), progress=self.store.set_scan_progress
+                self.store.active_filter(),
+                progress=lambda message: self._set_progress(1, message),
             )
-            if self.llm and self.llm.enabled:
-                self.store.set_scan_progress("Analyse LLM des variantes…")
-                warnings.extend(self._enrich_variants(variants))
 
+            if self.llm and self.llm.enabled:
+                self._set_progress(2, "Analyse LLM des variantes…")
+                warnings.extend(self._enrich_variants(variants))
+            else:
+                self._set_progress(2, "Analyse LLM désactivée")
+
+            self._set_progress(3, "Comparaison avec le scan précédent…")
             previous_report = self.store.report()
             previous_keys = self.store.previous_keys()
             current_keys = {variant.key for variant in variants}
@@ -58,6 +71,7 @@ class ScanManager:
             identical = self._is_identical(previous_report, variants)
 
             if self.notifier.enabled and new_keys:
+                self._set_progress(4, "Envoi des notifications email…")
                 new_variants = [
                     variant for variant in variants if variant.key in new_keys
                 ]
@@ -66,9 +80,14 @@ class ScanManager:
                 except Exception as exc:
                     logger.warning("Email failed: %s", exc)
                     warnings.append(f"Email : {exc}")
+            elif self.notifier.enabled:
+                self._set_progress(4, "Aucune nouvelle offre à notifier")
+            else:
+                self._set_progress(4, "Notifications email désactivées")
 
+            self._set_progress(5, "Sauvegarde du scan…")
             report = ScanReport(
-                scanned_at=datetime.now().astimezone().isoformat(),
+                scanned_at=now().isoformat(),
                 variants=variants,
                 warnings=warnings,
                 new_keys=sorted(new_keys),
