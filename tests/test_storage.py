@@ -31,6 +31,8 @@ class StorageTests(unittest.TestCase):
                 cores=None,
                 threads=None,
                 custom=True,
+                disk_types=["SSD", "NVME"],
+                exclude_disk_types=["SATA"],
             )
             store.save_custom_filter(custom_filter)
             store.set_active_filter("de")
@@ -60,6 +62,10 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(reloaded.reference().price_ttc, 77.99)
             self.assertEqual(reloaded.active_filter().name, "Serveurs en Allemagne")
             self.assertEqual(reloaded.custom_filters()[0].countries, ["DE"])
+            self.assertEqual(reloaded.custom_filters()[0].disk_types, ["SSD", "NVME"])
+            self.assertEqual(
+                reloaded.custom_filters()[0].exclude_disk_types, ["SATA"]
+            )
             self.assertEqual(reloaded.previous_keys(), {"a", "b"})
             self.assertEqual(
                 reloaded.last_auto_scan(), "2026-01-01T12:00:00+00:00"

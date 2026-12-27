@@ -5,7 +5,7 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 ## Fonctionnalités
 
 - Configuration d’un serveur de référence avec prix TTC et caractéristiques, sauvegardée dans `data/state.json`.
-- Filtres : **France + 8c/16t** par défaut, **tous les serveurs France**, et jusqu’à 5 filtres personnalisés générés par LLM.
+- Filtres : **France + 8c/16t** par défaut, **tous les serveurs France**, et jusqu’à 5 filtres personnalisés générés par LLM, avec critères SSD/NVMe/SATA à inclure ou exclure.
 - Scan manuel et scans automatiques à **9h, 12h, 15h et 18h**, avec **Europe/Paris** comme fuseau par défaut.
 - Historique de tous les scans, persisté dans `data/state.json` ; l’accueil n’affiche que les 10 derniers scans et les anciens sont dans `/archives`.
 - Mention **ISO** pour un scan identique au précédent, avec lien vers le détail complet.
@@ -62,6 +62,8 @@ Personnalisez `APP_USERNAME` et `APP_PASSWORD` dans `.env`.
 ## LLM (Mistral par défaut)
 
 Renseignez `LLM_API_KEY` dans `.env`. `LLM_BASE_URL` et `LLM_MODEL` sont configurables ; le modèle par défaut est `mistral-large-latest`. Le prompt de budget considère **+30 %/mois acceptable**, **+50 %/mois limite** et **au-delà de +75 %/mois trop cher**. Sans clé API, les fonctions LLM sont désactivées.
+
+Les filtres de disques sont générés avec des champs structurés et sont aussi déduits de la description si le LLM les omet. Pendant l’enrichissement, la progression indique l’offre en cours, par exemple **« Analyse LLM de l’offre 10 sur 15 »**.
 
 ## API locale
 

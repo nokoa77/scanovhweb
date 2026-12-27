@@ -3,6 +3,11 @@ import os
 import uuid
 from urllib.request import Request, urlopen
 
+from .disks import (
+    disk_types_from_description,
+    ensure_name_has_disk_criteria,
+    normalize_disk_types,
+)
 from .models import Filters, OfferVariant, ReferenceConfig
 
 
@@ -74,7 +79,10 @@ class LLMClient:
             "Tu génères des filtres de serveurs OVHcloud au format JSON. "
             "Champs : name (string), countries (liste de codes pays ISO 3166-1 alpha-2), "
             "cores (entier ou null), threads (entier ou null), "
-            "max_price_ttc (nombre ou null), min_ram_gb (nombre ou null). "
+            "max_price_ttc (nombre ou null), min_ram_gb (nombre ou null), "
+            "disk_types (liste parmi SSD, NVME, SATA ou null), "
+            "exclude_disk_types (liste parmi SSD, NVME, SATA ou null). "
+            "Le nom doit mentionner tous les critères demandés, notamment les types de disques. "
             "Réponds uniquement avec le JSON."
         )
         content = self.chat(system_prompt, description)
@@ -95,15 +103,30 @@ class LLMClient:
             value = data.get(key)
             return float(value) if value is not None else None
 
+        description_disk_types, description_exclude = disk_types_from_description(
+            description
+        )
+        if description_disk_types or description_exclude:
+            disk_types = description_disk_types
+            exclude_disk_types = description_exclude
+        else:
+            disk_types = normalize_disk_types(data.get("disk_types"))
+            exclude_disk_types = normalize_disk_types(data.get("exclude_disk_types"))
+
+        name = ensure_name_has_disk_criteria(
+            str(data.get("name") or description), disk_types, exclude_disk_types
+        )
         return Filters(
             id=uuid.uuid4().hex,
-            name=str(data.get("name") or description),
+            name=name,
             countries=countries,
             cores=optional_int("cores"),
             threads=optional_int("threads"),
             max_price_ttc=optional_float("max_price_ttc"),
             min_ram_gb=optional_float("min_ram_gb"),
             custom=True,
+            disk_types=disk_types,
+            exclude_disk_types=exclude_disk_types,
         )
 
     def analyze_variant(self, reference: ReferenceConfig, variant: OfferVariant) -> str:

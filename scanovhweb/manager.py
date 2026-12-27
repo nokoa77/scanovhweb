@@ -154,7 +154,9 @@ class ScanManager:
         cache = self.store.llm_analysis_cache()
         reference = self.store.reference()
         warnings: list[str] = []
-        for variant in variants:
+        total = len(variants)
+        for index, variant in enumerate(variants, start=1):
+            self._set_progress(2, f"Analyse LLM de l'offre {index} sur {total}…")
             signature = self._analysis_signature(reference, variant)
             if signature in cache:
                 variant.llm_analysis = cache[signature]

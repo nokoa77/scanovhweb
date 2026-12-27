@@ -4,6 +4,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from .catalog import parse_catalog
+from .disks import disk_types_from_fqn, disk_types_from_text, disk_types_match
 from .models import Filters, OfferVariant
 from .pricing import PricingCatalog
 
@@ -60,11 +61,18 @@ def parse_configuration(fqn: str) -> tuple[str, str]:
     ram = f"{ram_value:g} Go".replace(".", ",") if ram_value is not None else "Non précisé"
 
     disks: list[str] = []
-    for disk_match in re.finditer(r"(\d+)x(\d+)(nvme|sa)?", fqn, re.IGNORECASE):
+    for disk_match in re.finditer(r"(\d+)x(\d+)(nvme|ssd|sata|sa)?", fqn, re.IGNORECASE):
         count = int(disk_match.group(1))
         size = int(disk_match.group(2))
         kind = (disk_match.group(3) or "").upper()
-        kind = "NVMe" if kind == "NVME" else "SATA" if kind == "SA" else ""
+        if kind == "NVME":
+            kind = "NVMe"
+        elif kind in {"SA", "SATA"}:
+            kind = "SATA"
+        elif kind == "SSD":
+            kind = "SSD"
+        else:
+            kind = ""
         label = f"{count} × {_format_size(size)}"
         if kind:
             label += f" {kind}"
@@ -134,7 +142,12 @@ class OVHClient:
 
     @classmethod
     def _variant_matches_filters(
-        cls, offer, prices, filters: Filters, ram_gb: float | None = None
+        cls,
+        offer,
+        prices,
+        filters: Filters,
+        ram_gb: float | None = None,
+        disk_types=None,
     ) -> bool:
         if not cls._cpu_matches(offer, filters):
             return False
@@ -145,6 +158,12 @@ class OVHClient:
         if filters.min_ram_gb is not None:
             if ram_gb is None or ram_gb < filters.min_ram_gb:
                 return False
+        if not disk_types_match(
+            disk_types,
+            getattr(filters, "disk_types", []),
+            getattr(filters, "exclude_disk_types", []),
+        ):
+            return False
         return True
 
     def scan(
@@ -186,8 +205,9 @@ class OVHClient:
                         computed_prices = pricing_catalog.price_for_fqn(fqn)
                         if computed_prices is not None:
                             configuration_prices = computed_prices
+                    disk_types = disk_types_from_fqn(fqn) | disk_types_from_text(disks)
                     if not self._variant_matches_filters(
-                        offer, configuration_prices, filters, ram_gb
+                        offer, configuration_prices, filters, ram_gb, disk_types
                     ):
                         continue
                     for datacenter in configuration.get("datacenters", []):
