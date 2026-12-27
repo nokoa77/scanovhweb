@@ -1,6 +1,8 @@
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .disks import normalize_disk_types
+
 
 @dataclass
 class ReferenceConfig:
@@ -38,6 +40,8 @@ class Filters:
     max_price_ttc: float | None = None
     min_ram_gb: float | None = None
     custom: bool = False
+    disk_types: list[str] = field(default_factory=list)
+    exclude_disk_types: list[str] = field(default_factory=list)
 
     @classmethod
     def france_8_16(cls) -> "Filters":
@@ -67,6 +71,8 @@ class Filters:
             max_price_ttc=float(max_price_ttc) if max_price_ttc is not None else None,
             min_ram_gb=float(min_ram_gb) if min_ram_gb is not None else None,
             custom=bool(data.get("custom", False)),
+            disk_types=normalize_disk_types(data.get("disk_types")),
+            exclude_disk_types=normalize_disk_types(data.get("exclude_disk_types")),
         )
 
     def to_dict(self) -> dict[str, Any]:

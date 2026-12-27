@@ -29,6 +29,42 @@ class LLMTests(unittest.TestCase):
         self.assertTrue(filter.custom)
 
 
+    def test_generate_filter_uses_description_disk_fallback(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        client.chat = lambda system, user: (
+            '{"name":"France 8c/16t","countries":["FR"],'
+            '"cores":8,"threads":16}'
+        )
+
+        filter = client.generate_filter(
+            "les serveurs 8c/16t en France avec des disques SSD ou NVME (mais pas SATA)"
+        )
+
+        self.assertEqual(filter.disk_types, ["SSD", "NVME"])
+        self.assertEqual(filter.exclude_disk_types, ["SATA"])
+        self.assertIn("SSD/NVMe", filter.name)
+        self.assertIn("hors SATA", filter.name)
+
+    def test_generate_filter_reads_disk_fields(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        captured = {}
+
+        def fake_chat(system, user):
+            captured["system"] = system
+            return (
+                '{"name":"France sans SATA","countries":["FR"],'
+                '"disk_types":["SSD","NVMe"],"exclude_disk_types":["SATA"]}'
+            )
+
+        client.chat = fake_chat
+        filter = client.generate_filter("serveurs en France")
+
+        self.assertIn("disk_types", captured["system"])
+        self.assertIn("exclude_disk_types", captured["system"])
+        self.assertEqual(filter.disk_types, ["SSD", "NVME"])
+        self.assertEqual(filter.exclude_disk_types, ["SATA"])
+        self.assertIn("hors SATA", filter.name)
+
     def test_default_model_is_large(self):
         self.assertEqual(LLMClient({}).model, "mistral-large-latest")
 

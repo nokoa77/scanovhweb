@@ -32,6 +32,11 @@ class OVHTests(unittest.TestCase):
         self.assertEqual(ram, "128 Go")
         self.assertEqual(disks, "2 × 6 To SATA, 2 × 512 Go NVMe")
 
+        ram, disks = parse_configuration(
+            "24rise02-v2.ram-32g-ecc-3200.softraid-1x480ssd"
+        )
+        self.assertEqual(disks, "1 × 480 Go SSD")
+
     def test_orderable_statuses(self):
         self.assertTrue(is_orderable("available"))
         self.assertTrue(is_orderable("1H-low"))
@@ -138,6 +143,32 @@ class OVHTests(unittest.TestCase):
             )
         )
 
+
+    def test_disk_filter_is_applied_to_variants(self):
+        offer = SimpleNamespace(cores=8, threads=16)
+        filters = Filters(
+            cores=8,
+            threads=16,
+            disk_types=["SSD", "NVME"],
+            exclude_disk_types=["SATA"],
+        )
+        prices = {"ttc": 100.0}
+
+        self.assertTrue(
+            OVHClient._variant_matches_filters(
+                offer, prices, filters, ram_gb=32, disk_types={"NVME"}
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer, prices, filters, ram_gb=32, disk_types={"SATA"}
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer, prices, filters, ram_gb=32, disk_types={"SATA", "NVME"}
+            )
+        )
 
     def test_country_filter(self):
         def fetcher(url: str) -> bytes:

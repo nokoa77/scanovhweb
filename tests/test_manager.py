@@ -106,6 +106,34 @@ class ManagerTests(unittest.TestCase):
             manager._run()
             self.assertTrue(store.report()["identical"])
 
+    def test_llm_progress_counts_offers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = RecordingStore(Path(temporary) / "state.json")
+            first = make_variant("one")
+            second = make_variant("two")
+            second.ram = "64 Go"
+            manager = ScanManager(
+                store,
+                FakeClient([first, second]),
+                EmailNotifier({}),
+                FakeLLM(),
+            )
+
+            manager._run()
+
+            self.assertTrue(
+                any(
+                    "Analyse LLM de l'offre 1 sur 2" in message
+                    for message in store.progress_messages
+                )
+            )
+            self.assertTrue(
+                any(
+                    "Analyse LLM de l'offre 2 sur 2" in message
+                    for message in store.progress_messages
+                )
+            )
+
     def test_scan_reports_five_steps(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = RecordingStore(Path(temporary) / "state.json")
