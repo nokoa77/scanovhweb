@@ -51,6 +51,61 @@ class PricingTests(unittest.TestCase):
             {"ht": 41.99, "ttc": 50.39},
         )
 
+    def test_recurring_price_uses_plan_addon_families(self):
+        catalog = PricingCatalog(
+            {
+                "plans": [
+                    {
+                        "planCode": "24sysgame022",
+                        "product": "24sysgame02",
+                        "pricings": [make_pricing(6499000000, 1299800000)],
+                        "addonFamilies": [
+                            {
+                                "name": "memory",
+                                "addons": [
+                                    "ram-64g-ecc-2666-24sysgame02",
+                                    "ram-128g-ecc-2666-24sysgame02",
+                                ],
+                            },
+                            {
+                                "name": "storage",
+                                "addons": ["softraid-2x960nvme-24sysgame"],
+                            },
+                        ],
+                    }
+                ],
+                "addons": [
+                    {
+                        "planCode": "ram-64g-ecc-2666-24sysgame02",
+                        "product": "ram-64g-ecc-2666",
+                        "pricings": [make_pricing(0, 0)],
+                    },
+                    {
+                        "planCode": "ram-128g-ecc-2666-24sysgame02",
+                        "product": "ram-128g-ecc-2666",
+                        "pricings": [make_pricing(2000000000, 400000000)],
+                    },
+                    {
+                        "planCode": "softraid-2x960nvme-24sysgame",
+                        "product": "softraid-2x960nvme",
+                        "pricings": [make_pricing(0, 0)],
+                    },
+                    {
+                        "planCode": "ram-128g-ecc-2666-other",
+                        "product": "ram-128g-ecc-2666",
+                        "pricings": [make_pricing(9900000000, 1980000000)],
+                    },
+                ],
+            }
+        )
+
+        self.assertEqual(
+            catalog.price_for_fqn(
+                "24sysgame022.ram-128g-ecc-2666.softraid-2x960nvme"
+            ),
+            {"ht": 84.99, "ttc": 101.99},
+        )
+
     def test_unknown_plan_returns_none(self):
         catalog = PricingCatalog({"plans": [], "addons": []})
         self.assertIsNone(catalog.price_for_fqn("unknown.ram-32g"))
