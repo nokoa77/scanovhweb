@@ -9,18 +9,14 @@ from urllib.parse import parse_qs
 
 from .llm import LLMClient
 from .manager import ScanManager
-from .models import Filters, ReferenceConfig
+from .models import Filters, ReferenceConfig, ScanSchedule
 from .notifier import EmailNotifier
 from .storage import StateStore
 from .timezone import get_timezone
 
 PAGE_CSS = """
-:root{--yellow:#F7D02C;--red:#EE1515;--blue:#2A75BB}
-body{font-family:system-ui,sans-serif;margin:2rem;background:#f6f7f9;color:#17202a}
-main{max-width:1400px;margin:auto}.card{background:white;padding:1rem;margin:1rem 0;border-radius:8px;box-shadow:0 1px 3px #0001}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.7rem}label{display:block;font-size:.9rem}input,select{width:100%;padding:.4rem;box-sizing:border-box}
-button{padding:.6rem 1rem;margin-top:.7rem;cursor:pointer;background:var(--yellow);color:#17202a;border:1px solid var(--red)}
-h1{color:var(--red)}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.55rem;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:var(--yellow)}tr.new{background:#FFF4CC}.error{color:#B00020}.warning{color:#8A5A00}small{color:#667085}a{color:var(--blue)}.iso{background:#FFF8D6}
+:root{--ink:#17233c;--muted:#667085;--primary:#5b5bd6;--primary-dark:#4343a6;--accent:#0e9f8a;--accent-soft:#e6f7f3;--danger:#c4320a;--warning:#8a5a00;--bg:#f4f6fb;--card:#fff;--line:#e4e7ec;--soft:#f8f9fc}
+*{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.5}main{max-width:1400px;margin:auto;padding:1.5rem}a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline}.app-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.25rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;font-weight:700;color:var(--primary);margin:0 0 .25rem}h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;margin:.2rem 0 .5rem;color:var(--ink)}h2{font-size:1.15rem;margin:0 0 .75rem}.header-meta,.muted,small,.help{color:var(--muted)}.status-pill{display:inline-flex;align-items:center;gap:.4rem;background:var(--accent-soft);color:#087b6c;padding:.4rem .7rem;border-radius:999px;font-size:.8rem;font-weight:700;white-space:nowrap}.status-pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}.top-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem}.top-nav a{padding:.45rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:white;font-weight:600}.card{background:var(--card);padding:1.25rem;margin:1rem 0;border:1px solid var(--line);border-radius:1rem;box-shadow:0 4px 16px #17233c08}.card-header{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start}.card-header p{margin:.2rem 0 0}.hero{background:linear-gradient(135deg,#17233c,#343a78);color:white;border:0}.hero h2,.hero p{color:white}.hero .muted{color:#d9def5}.hero .status-pill{background:#ffffff20;color:white}.hero .status-pill::before{background:#6ee7d0}.hero button{background:white;color:var(--ink);border-color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1rem}.settings-grid .card{margin:0}label{display:block;font-size:.88rem;font-weight:600}input,select{width:100%;padding:.65rem .7rem;margin-top:.3rem;border:1px solid #cfd4df;border-radius:.55rem;background:white;color:var(--ink);font:inherit}input:focus,select:focus{outline:3px solid #5b5bd622;border-color:var(--primary)}.check{display:flex;align-items:center;gap:.55rem;font-weight:600}.check input{width:auto;margin:0;accent-color:var(--primary)}button,.button{display:inline-block;padding:.65rem 1rem;margin-top:.8rem;cursor:pointer;background:var(--primary);color:white;border:1px solid var(--primary);border-radius:.6rem;font-weight:700}button:hover{background:var(--primary-dark)}button.secondary{background:white;color:var(--primary)}button:disabled{opacity:.55;cursor:not-allowed}.help{font-size:.82rem;margin:.65rem 0}.error{color:var(--danger);background:#fff1f0;padding:.75rem;border-radius:.6rem}.warning{color:var(--warning)}small{color:var(--muted)}.badge{display:inline-block;padding:.15rem .45rem;border-radius:.4rem;background:#eef0ff;color:var(--primary);font-size:.75rem;font-weight:700}.badge.new{background:#fff4cc;color:#8a5a00}.iso{background:#f0fdf9;border-color:#b7e7dc}.schedule-summary{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}.schedule-summary span{background:var(--soft);border:1px solid var(--line);padding:.35rem .55rem;border-radius:.5rem;font-size:.85rem}.hero .schedule-summary span{background:#ffffff12;border-color:#ffffff30;color:white}.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:.75rem}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.7rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef0ff;color:var(--ink);font-size:.8rem}tr.new{background:#fff9e6}tbody tr:last-child td{border-bottom:0}@media(max-width:700px){main{padding:1rem}.app-header{display:block}.status-pill{margin-top:.75rem}.card{padding:1rem;border-radius:.8rem}.settings-grid{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.table-wrap{border:0;overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tr{margin-bottom:1rem;border:1px solid var(--line);border-radius:.75rem;overflow:hidden;background:white}td{display:flex;justify-content:space-between;gap:1rem;padding:.55rem .7rem;border-bottom:1px solid var(--line)}td:last-child{border-bottom:0}td::before{content:attr(data-label);font-weight:700;color:var(--muted);flex:0 0 42%}td>*{min-width:0}th,td{font-size:.9rem}.top-nav a{flex:1;text-align:center}}
 """
 
 
@@ -83,6 +79,20 @@ def _selected(condition: bool) -> str:
     return "selected" if condition else ""
 
 
+def _schedule_description(schedule: ScanSchedule) -> str:
+    if not schedule.enabled:
+        return "Scans automatiques désactivés"
+    frequency = (
+        "Toutes les heures"
+        if schedule.interval_hours == 1
+        else f"Toutes les {schedule.interval_hours} heures"
+    )
+    return (
+        f"{frequency}, de {schedule.start_hour:02d}h à {schedule.end_hour:02d}h, "
+        f"à {schedule.minute:02d} min"
+    )
+
+
 def credentials_valid(header: str, username: str, password: str) -> bool:
     if not header.startswith("Basic "):
         return False
@@ -113,7 +123,7 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
 
     if variants:
         parts.append(
-            """<table><thead><tr>
+            """<div class="table-wrap"><table><thead><tr>
 <th>Serveur</th><th>CPU</th><th>CPU base</th><th>CPU max</th><th>RAM</th><th>Disques</th><th>Ville</th>
 <th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Analyse LLM</th><th>Lien</th>
 </tr></thead><tbody>"""
@@ -121,7 +131,7 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
         for variant in variants:
             key = variant.get("key", "")
             row_class = ' class="new"' if key in new_keys else ""
-            new_badge = ' <strong>Nouvelle</strong>' if key in new_keys else ""
+            new_badge = ' <span class="badge new">Nouvelle</span>' if key in new_keys else ""
             cpu_base, cpu_max = _cpu_speeds(variant.get("cpu_frequency", ""))
             price_ttc = variant.get("price_ttc")
             difference = "—"
@@ -130,21 +140,21 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
                 difference = f"{delta:+.2f} €".replace(".", ",")
             parts.append(
                 f"""<tr{row_class}>
-<td>{_escape(variant.get('server', ''))}{new_badge}<br><small>{_escape(variant.get('plan_code', ''))}</small></td>
-<td>{_escape(variant.get('cpu_model', ''))}<br><small>{variant.get('cores', '')} c / {variant.get('threads', '')} t</small></td>
-<td>{_escape(_format_ghz(cpu_base))}</td>
-<td>{_escape(_format_ghz(cpu_max))}</td>
-<td>{_escape(variant.get('ram', ''))}</td>
-<td>{_escape(variant.get('disks', ''))}</td>
-<td>{_escape(variant.get('location', ''))}</td>
-<td>{_escape(_availability_label(variant.get('availability', '')))}</td>
-<td>{_price(price_ttc)}</td>
-<td>{difference}</td>
-<td>{_escape(variant.get('llm_analysis') or '—')}</td>
-<td><a href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir</a></td>
+<td data-label="Serveur">{_escape(variant.get('server', ''))}{new_badge}<br><small>{_escape(variant.get('plan_code', ''))}</small></td>
+<td data-label="CPU">{_escape(variant.get('cpu_model', ''))}<br><small>{variant.get('cores', '')} c / {variant.get('threads', '')} t</small></td>
+<td data-label="CPU base">{_escape(_format_ghz(cpu_base))}</td>
+<td data-label="CPU max">{_escape(_format_ghz(cpu_max))}</td>
+<td data-label="RAM">{_escape(variant.get('ram', ''))}</td>
+<td data-label="Disques">{_escape(variant.get('disks', ''))}</td>
+<td data-label="Ville">{_escape(variant.get('location', ''))}</td>
+<td data-label="Disponibilité">{_escape(_availability_label(variant.get('availability', '')))}</td>
+<td data-label="Prix TTC">{_price(price_ttc)}</td>
+<td data-label="Écart référence">{difference}</td>
+<td data-label="Analyse LLM">{_escape(variant.get('llm_analysis') or '—')}</td>
+<td data-label="Lien"><a href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir</a></td>
 </tr>"""
             )
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
     else:
         parts.append("<p>Aucune variante commandable.</p>")
 
@@ -162,7 +172,7 @@ def _page(title: str, content: str) -> str:
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_escape(title)}</title><style>{PAGE_CSS}</style></head>
-<body><main><h1>{_escape(title)}</h1>{content}</main></body></html>"""
+<body><main><header class="app-header"><div><p class="eyebrow">scanovhweb</p><h1>{_escape(title)}</h1></div><span class="status-pill">Loopback</span></header><nav class="top-nav" aria-label="Navigation"><a href="/">Accueil</a><a href="/archives">Archives</a></nav>{content}</main></body></html>"""
 
 
 def render_archives(store: StateStore) -> str:
@@ -170,13 +180,13 @@ def render_archives(store: StateStore) -> str:
     rows = []
     for index, report in enumerate(history):
         rows.append(
-            f"""<tr><td>{index}</td><td>{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
-<td>{_source(report)}</td><td>{len(report.get('variants', []))}</td>
-<td>{'ISO' if report.get('identical') else ''}</td><td><a href="/scans/{index}">Détail</a></td></tr>"""
+            f"""<tr><td data-label="#">{index}</td><td data-label="Date">{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
+<td data-label="Type">{_source(report)}</td><td data-label="Variantes">{len(report.get('variants', []))}</td>
+<td data-label="ISO">{'ISO' if report.get('identical') else ''}</td><td data-label="Détail"><a href="/scans/{index}">Détail</a></td></tr>"""
         )
     content = f"""<p><a href="/">Retour à l’accueil</a></p>
-<table><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Variantes</th><th>ISO</th><th>Détail</th></tr></thead>
-<tbody>{''.join(rows)}</tbody></table>"""
+<div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Variantes</th><th>ISO</th><th>Détail</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table></div>"""
     return _page("Archives des scans", content)
 
 
@@ -197,7 +207,16 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     history = store.scan_history()
     active_filter = store.active_filter()
     custom_filters = store.custom_filters()
+    schedule = store.scan_schedule()
     timezone = get_timezone()
+    schedule_text = _schedule_description(schedule)
+    schedule_checked = "checked" if schedule.enabled else ""
+
+    if manager.scanning:
+        status = f"Scan en cours… {_escape(progress or '')}"
+    else:
+        status = "Prêt"
+    disabled = "disabled" if manager.scanning else ""
 
     parts = [
         f"""<!doctype html>
@@ -209,9 +228,8 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 <style>{PAGE_CSS}</style>
 </head>
 <body><main>
-<h1>scanovhweb</h1>
-<p>Application locale loopback-only. Scans automatiques à 9h, 12h, 15h et 18h (fuseau {_escape(timezone.key)}).</p>
-<p>Historique des scans, du plus récent au plus ancien.</p>
+<header class="app-header"><div><p class="eyebrow">Pilotage local</p><h1>scanovhweb</h1><p class="muted">Disponibilités et prix des serveurs OVHcloud, au même endroit.</p></div><span class="status-pill">Loopback</span></header>
+<nav class="top-nav" aria-label="Navigation"><a href="/">Accueil</a><a href="/archives">Archives des scans</a></nav>
 """
     ]
 
@@ -219,8 +237,48 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
         parts.append(f'<p class="error">Erreur : {_escape(error)}</p>')
 
     parts.append(
+        f"""<section class="card hero">
+<div class="card-header"><div><p class="eyebrow">Surveillance OVH</p><h2>Contrôle des scans</h2><p class="muted">Lance un scan ou consulte les dernières disponibilités.</p></div><span class="status-pill">Local</span></div>
+<div class="schedule-summary"><span>{_escape(schedule_text)}</span><span>fuseau {_escape(timezone.key)}</span></div>
+<form method="post" action="/scan"><button type="submit" {disabled}>Lancer un scan maintenant</button></form>
+<p id="scan-progress" aria-live="polite">{status}</p>
+<p class="muted">Notifications email : {'activées' if notifier.enabled else 'désactivées'}.
+{'SMTP incomplet.' if notifier.enabled and not notifier.configured else ''}<br>
+Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_auto_scan else 'jamais')}</p>
+</section>"""
+    )
+
+    parts.append(
+        f"""<section class="card" id="planification">
+<div class="card-header"><div><p class="eyebrow">Automatisation</p><h2>Planification des scans</h2><p class="muted">Définis une plage horaire et un intervalle.</p></div></div>
+<form method="post" action="/schedule">
+<label class="check"><input type="checkbox" name="enabled" {schedule_checked}> Activer les scans automatiques</label>
+<div class="grid">
+<label>Heure de début <input type="number" name="start_hour" min="0" max="23" value="{schedule.start_hour}" required></label>
+<label>Heure de fin <input type="number" name="end_hour" min="0" max="23" value="{schedule.end_hour}" required></label>
+<label>Toutes les (heures) <input type="number" name="interval_hours" min="1" max="24" value="{schedule.interval_hours}" required></label>
+<label>Minute <input type="number" name="minute" min="0" max="59" value="{schedule.minute}" required></label>
+</div>
+<p class="help">Exemple : début 0h, fin 23h, intervalle 1 h et minute 32 pour des scans à 00:32, 01:32, etc.</p>
+<button type="submit">Enregistrer la planification</button>
+</form>
+</section>"""
+    )
+
+    options = [
+        f'<option value="france_8_16" {_selected(active_filter.id == "france_8_16")}>France + 8c/16t</option>',
+        f'<option value="france_all" {_selected(active_filter.id == "france_all")}>Tous les serveurs France</option>',
+    ]
+    for custom_filter in custom_filters:
+        options.append(
+            f'<option value="{_escape(custom_filter.id)}" {_selected(active_filter.id == custom_filter.id)}>{_escape(custom_filter.name)}</option>'
+        )
+    llm_status = "activé" if llm and llm.enabled else "désactivé"
+
+    parts.append('<div class="settings-grid">')
+    parts.append(
         f"""<section class="card">
-<h2>Serveur de référence</h2>
+<p class="eyebrow">Configuration</p><h2>Serveur de référence</h2>
 <form method="post" action="/reference">
 <div class="grid">
 <label>Cœurs <input type="number" name="cores" value="{reference.cores}" required></label>
@@ -235,55 +293,32 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 </form>
 </section>"""
     )
-
-    options = [
-        f'<option value="france_8_16" {_selected(active_filter.id == "france_8_16")}>France + 8c/16t</option>',
-        f'<option value="france_all" {_selected(active_filter.id == "france_all")}>Tous les serveurs France</option>',
-    ]
-    for custom_filter in custom_filters:
-        options.append(
-            f'<option value="{_escape(custom_filter.id)}" {_selected(active_filter.id == custom_filter.id)}>{_escape(custom_filter.name)}</option>'
-        )
-    llm_status = "activé" if llm and llm.enabled else "désactivé"
     parts.append(
         f"""<section class="card">
-<h2>Filtres</h2>
+<p class="eyebrow">Configuration</p><h2>Filtres</h2>
 <p>Filtre actif : <strong>{_escape(active_filter.name)}</strong></p>
 <form method="post" action="/filters/select">
-<select name="filter_id">{''.join(options)}</select>
+<label>Sélectionner un filtre <select name="filter_id">{''.join(options)}</select></label>
 <button type="submit">Appliquer le filtre</button>
 </form>
 <form method="post" action="/filters/generate">
-<input name="description" placeholder="ex : sélectionne les serveurs en Allemagne" required>
+<label>Description du filtre <input name="description" placeholder="ex : sélectionne les serveurs en Allemagne" required></label>
 <button type="submit">Générer avec le LLM</button>
 </form>
-<p>{len(custom_filters)}/5 filtres personnalisés. LLM : {llm_status}.</p>
+<p class="help">{len(custom_filters)}/5 filtres personnalisés. LLM : {llm_status}.</p>
 </section>"""
     )
+    parts.append('</div>')
 
-    if manager.scanning:
-        status = f"Scan en cours… {_escape(progress or '')}"
-    else:
-        status = "Prêt"
-    disabled = "disabled" if manager.scanning else ""
     parts.append(
-        f"""<section class="card">
-<form method="post" action="/scan"><button type="submit" {disabled}>Lancer un scan</button></form>
-<p id="scan-progress" aria-live="polite">{status}</p>
-<p>Notifications email : {'activées' if notifier.enabled else 'désactivées'}.
-{'SMTP incomplet.' if notifier.enabled and not notifier.configured else ''}</p>
-<p>Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_auto_scan else 'jamais')}</p>
-</section>"""
+        '<div class="card-header"><div><p class="eyebrow">Résultats</p><h2>Historique des scans</h2></div><a href="/archives">Voir toutes les archives</a></div>'
     )
-
     if not history:
         parts.append('<section class="card">Lancez un scan pour actualiser les disponibilités.</section>')
     else:
         start = max(0, len(history) - 10)
         for index in range(len(history) - 1, start - 1, -1):
             parts.append(_render_report(history[index], reference, index))
-        if len(history) > 10:
-            parts.append('<p><a href="/archives">Archives des scans</a></p>')
 
     if manager.scanning:
         parts.append(
@@ -343,6 +378,7 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                     "progress": self.server.store.scan_progress(),
                     "error": self.server.store.last_error(),
                     "report": self.server.store.report(),
+                    "schedule": self.server.store.scan_schedule().to_dict(),
                 }
             )
         elif path == "/api/servers":
@@ -397,6 +433,26 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 self.server.store.set_error(None)
             except (TypeError, ValueError) as exc:
                 self.server.store.set_error(f"Référence invalide : {exc}")
+            self._redirect()
+        elif path == "/schedule":
+            try:
+                current = self.server.store.scan_schedule()
+                schedule = ScanSchedule(
+                    enabled=form.get("enabled", [""])[0].lower()
+                    in {"1", "true", "yes", "on"},
+                    start_hour=int(
+                        form.get("start_hour", [str(current.start_hour)])[0]
+                    ),
+                    end_hour=int(form.get("end_hour", [str(current.end_hour)])[0]),
+                    interval_hours=int(
+                        form.get("interval_hours", [str(current.interval_hours)])[0]
+                    ),
+                    minute=int(form.get("minute", [str(current.minute)])[0]),
+                )
+                self.server.store.save_scan_schedule(schedule)
+                self.server.store.set_error(None)
+            except (TypeError, ValueError) as exc:
+                self.server.store.set_error(f"Planification invalide : {exc}")
             self._redirect()
         elif path == "/scan":
             self.server.manager.start_scan()

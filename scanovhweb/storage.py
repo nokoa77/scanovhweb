@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from threading import RLock
 
-from .models import Filters, ReferenceConfig
+from .models import Filters, ReferenceConfig, ScanSchedule
 
 
 class StateStore:
@@ -20,6 +20,7 @@ class StateStore:
             data.setdefault("custom_filters", [])
             data.setdefault("active_filter_id", "france_8_16")
             data.setdefault("llm_analysis_cache", {})
+            data.setdefault("scan_schedule", ScanSchedule().to_dict())
             return data
         return {
             "reference": ReferenceConfig().to_dict(),
@@ -33,6 +34,7 @@ class StateStore:
             "custom_filters": [],
             "active_filter_id": "france_8_16",
             "llm_analysis_cache": {},
+            "scan_schedule": ScanSchedule().to_dict(),
         }
 
     def _write(self) -> None:
@@ -119,6 +121,15 @@ class StateStore:
     def set_last_auto_scan(self, value: str) -> None:
         with self._lock:
             self.data["last_auto_scan"] = value
+            self._write()
+
+    def scan_schedule(self) -> ScanSchedule:
+        with self._lock:
+            return ScanSchedule.from_dict(self.data.get("scan_schedule", {}))
+
+    def save_scan_schedule(self, schedule: ScanSchedule) -> None:
+        with self._lock:
+            self.data["scan_schedule"] = schedule.to_dict()
             self._write()
 
     def last_error(self) -> str | None:

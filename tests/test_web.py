@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scanovhweb.manager import ScanManager
+from scanovhweb.models import ScanSchedule
 from scanovhweb.notifier import EmailNotifier
 from scanovhweb.storage import StateStore
 from scanovhweb.web import (
@@ -53,6 +54,7 @@ class WebTests(unittest.TestCase):
             dashboard = render_dashboard(store, manager, notifier)
 
             self.assertIn("<th>RAM</th>", dashboard)
+            self.assertIn('data-label="Serveur"', dashboard)
             self.assertIn("<th>Disques</th>", dashboard)
             self.assertIn("32 Go", dashboard)
             self.assertIn("2 × 512 Go NVMe", dashboard)
@@ -79,6 +81,27 @@ class WebTests(unittest.TestCase):
             self.assertIn("/api/status", dashboard)
             self.assertIn("progressElement.textContent", dashboard)
 
+    def test_dashboard_has_schedule_form_and_mobile_styles(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_scan_schedule(
+                ScanSchedule(
+                    start_hour=0, end_hour=23, interval_hours=1, minute=32
+                )
+            )
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client=None, notifier=notifier)
+
+            dashboard = render_dashboard(store, manager, notifier)
+
+            self.assertIn('action="/schedule"', dashboard)
+            self.assertIn('name="start_hour"', dashboard)
+            self.assertIn('name="end_hour"', dashboard)
+            self.assertIn('name="interval_hours"', dashboard)
+            self.assertIn('name="minute"', dashboard)
+            self.assertIn('value="32"', dashboard)
+            self.assertIn("Toutes les heures", dashboard)
+            self.assertIn("@media(max-width:700px)", dashboard)
 
     def test_dashboard_shows_history_and_default_filter(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -102,7 +125,6 @@ class WebTests(unittest.TestCase):
             self.assertIn("Tous les serveurs France", dashboard)
             self.assertIn('action="/filters/select"', dashboard)
             self.assertLess(dashboard.index("second"), dashboard.index("first"))
-
 
     def test_scan_date_uses_paris_timezone_and_has_no_seconds(self):
         with tempfile.TemporaryDirectory() as temporary:
