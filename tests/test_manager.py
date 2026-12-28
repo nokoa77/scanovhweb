@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scanovhweb.manager import ScanManager
-from scanovhweb.models import OfferVariant
+from scanovhweb.models import OfferVariant, ReferenceConfig
 from scanovhweb.notifier import EmailNotifier
 from scanovhweb.storage import StateStore
 
@@ -64,6 +64,51 @@ class FakeLLM:
         return "Analyse test"
 
 
+class RecordingLLM(FakeLLM):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.batch_calls = []
+        self.batch_variants = []
+        self.batch_poll_interval = 0
+
+    def analyze_variant(self, reference, variant):
+        self.calls.append(variant.key)
+        return f"analyse {variant.key}"
+
+    def create_variant_batch(self, reference, variants):
+        self.batch_variants = list(variants)
+        self.batch_calls.append([variant.key for variant in variants])
+        return {"id": "job-1", "status": "QUEUED", "output_file": "output"}
+
+    def get_batch_job(self, job_id):
+        return {"id": job_id, "status": "SUCCESS", "output_file": "output"}
+
+    def download_batch_results(self, job):
+        return {
+            variant.key: f"batch {variant.key}" for variant in self.batch_variants
+        }, []
+
+    def usage_summary(self):
+        calls = len(self.calls) + len(self.batch_variants)
+        return {
+            "calls": calls,
+            "prompt_tokens": calls * 100,
+            "completion_tokens": calls * 20,
+            "total_tokens": calls * 120,
+            "cached_tokens": 0,
+        }
+
+
+def priced_variant(key: str, price: float) -> OfferVariant:
+    variant = make_variant(key)
+    variant.price_ht = round(price / 1.2, 2)
+    variant.price_ttc = price
+    variant.installation_ht = 0.0
+    variant.installation_ttc = 0.0
+    return variant
+
+
 class ManagerTests(unittest.TestCase):
     def test_only_new_variants_trigger_email(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -93,6 +138,7 @@ class ManagerTests(unittest.TestCase):
     def test_llm_analysis_and_identical_scan(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
+            store.save_reference(ReferenceConfig(price_ttc=100.0))
             client = FakeClient([make_variant("one")])
             notifier = EmailNotifier({})
             manager = ScanManager(store, client, notifier, FakeLLM())
@@ -109,6 +155,7 @@ class ManagerTests(unittest.TestCase):
     def test_llm_progress_counts_offers(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = RecordingStore(Path(temporary) / "state.json")
+            store.save_reference(ReferenceConfig(price_ttc=100.0))
             first = make_variant("one")
             second = make_variant("two")
             second.ram = "64 Go"
@@ -159,6 +206,112 @@ class ManagerTests(unittest.TestCase):
             self.assertTrue(
                 any("Étape 5 sur 5" in message for message in store.progress_messages)
             )
+    def test_budget_template_and_iso_reuse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_reference(ReferenceConfig(price_ttc=100.0))
+            unchanged = priced_variant("same", 120.0)
+            previous = unchanged.to_dict()
+            previous["llm_analysis"] = "analyse précédente"
+            store.save_scan(
+                {
+                    "scanned_at": "old",
+                    "variants": [previous],
+                    "warnings": [],
+                    "new_keys": [],
+                },
+                {"same"},
+            )
+            expensive = priced_variant("expensive", 200.0)
+            interesting = priced_variant("interesting", 120.0)
+            llm = RecordingLLM()
+            manager = ScanManager(
+                store,
+                FakeClient([unchanged, expensive, interesting]),
+                EmailNotifier({}),
+                llm,
+            )
+
+            manager._run()
+
+            analyses = {
+                variant["key"]: variant["llm_analysis"]
+                for variant in store.report()["variants"]
+            }
+            self.assertEqual(analyses["same"], "analyse précédente")
+            self.assertIn("dépasse ton plafond de +75 %", analyses["expensive"])
+            self.assertEqual(analyses["interesting"], "analyse interesting")
+            self.assertEqual(llm.calls, ["interesting"])
+            self.assertEqual(llm.batch_calls, [])
+
+    def test_auto_scan_uses_batch_for_interesting_variants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_reference(ReferenceConfig(price_ttc=100.0))
+            interesting = priced_variant("batch", 120.0)
+            expensive = priced_variant("over", 200.0)
+            llm = RecordingLLM()
+            manager = ScanManager(
+                store,
+                FakeClient([interesting, expensive]),
+                EmailNotifier({}),
+                llm,
+            )
+
+            with self.assertLogs("scanovhweb.manager", level="INFO") as logs:
+                manager._run(auto=True)
+
+            self.assertEqual(llm.batch_calls, [["batch"]])
+            self.assertEqual(llm.calls, [])
+            analyses = {
+                variant["key"]: variant["llm_analysis"]
+                for variant in store.report()["variants"]
+            }
+            self.assertEqual(analyses["batch"], "batch batch")
+            self.assertIn("dépasse ton plafond de +75 %", analyses["over"])
+            self.assertTrue(store.report()["auto"])
+            self.assertTrue(
+                any(
+                    "LLM scan usage" in entry
+                    and "calls=1" in entry
+                    and "total_tokens=120" in entry
+                    for entry in logs.output
+                )
+            )
+
+    def test_unknown_price_does_not_call_llm(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_reference(ReferenceConfig(price_ttc=100.0))
+            variant = priced_variant("unknown", 120.0)
+            variant.price_ttc = None
+            llm = RecordingLLM()
+            manager = ScanManager(
+                store, FakeClient([variant]), EmailNotifier({}), llm
+            )
+
+            manager._run()
+
+            self.assertEqual(llm.calls, [])
+            analysis = store.report()["variants"][0]["llm_analysis"]
+            self.assertIn("inconnu", analysis)
+
+    def test_analysis_signature_includes_model(self):
+        reference = ReferenceConfig(price_ttc=100.0)
+        variant = priced_variant("key", 120.0)
+        self.assertNotEqual(
+            ScanManager._analysis_signature(reference, variant, "model-a"),
+            ScanManager._analysis_signature(reference, variant, "model-b"),
+        )
+
+    def test_budget_threshold_is_inclusive(self):
+        reference = ReferenceConfig(price_ttc=100.0)
+        self.assertFalse(
+            ScanManager._over_budget(reference, priced_variant("edge", 175.0))
+        )
+        self.assertTrue(
+            ScanManager._over_budget(reference, priced_variant("over-edge", 175.01))
+        )
 
 
 if __name__ == "__main__":
