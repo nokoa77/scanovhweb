@@ -70,7 +70,12 @@ Personnalisez `APP_USERNAME` et `APP_PASSWORD` dans `.env`.
 
 ## LLM (Mistral par défaut)
 
-Renseignez `LLM_API_KEY` dans `.env`. `LLM_BASE_URL` et `LLM_MODEL` sont configurables ; le modèle par défaut est `mistral-large-latest`. Le prompt de budget considère **+30 %/mois acceptable**, **+50 %/mois limite** et **au-delà de +75 %/mois trop cher**. Sans clé API, les fonctions LLM sont désactivées.
+Renseignez `LLM_API_KEY` dans `.env`. Le modèle est configurable avec `MISTRAL_MODEL` et vaut `mistral-5-flash` par défaut ; l’ancien `LLM_MODEL` n’est plus lu. Les analyses de variantes utilisent `reasoning_effort=low`, `max_tokens=300`, `temperature=0.2` et `prompt_cache_key=scanovhweb-reference`. La génération de filtres utilise `reasoning_effort=low` et `max_tokens=200`. En cas de réponse 400 liée au reasoning, le client fait une nouvelle tentative sans ce paramètre et journalise le fallback ; le nom du modèle reste modifiable sans modification du code. Le prompt de budget considère **+30 %/mois acceptable**, **+50 %/mois limite**, **au-delà de +75 %/mois trop cher**. Sans clé API, les fonctions LLM sont désactivées.
+
+Référence du modèle : [Mistral 5 Flash](https://docs.mistral.ai/models/mistral-5-flash).
+
+
+Avant l’enrichissement, les variantes au-dessus de +75 % reçoivent un texte par template sans appel LLM. Les variantes ISO réutilisent l’analyse du scan précédent lorsque leur signature est identique. Le bouton manuel utilise les appels synchrones ; les scans automatiques utilisent l’API Batch JSONL avec `custom_id` égal à la clé de variante, puis intègrent les résultats à l’archive à la fin du job. Les logs indiquent le nombre d’appels LLM et les tokens prompt, completion, total et cache par scan.
 
 Les filtres de disques sont générés avec des champs structurés et sont aussi déduits de la description si le LLM les omet. Pendant l’enrichissement, la progression indique l’offre en cours, par exemple **« Analyse LLM de l’offre 10 sur 15 »**.
 

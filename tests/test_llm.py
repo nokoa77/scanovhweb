@@ -1,9 +1,34 @@
 import json
 import unittest
+from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
 
-from scanovhweb.llm import LLMClient
+from scanovhweb.llm import LLMAPIError, LLMClient, PROMPT_CACHE_KEY
 from scanovhweb.models import OfferVariant, ReferenceConfig
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return json.dumps(self.payload).encode("utf-8")
+
+
+def completion_payload(content="ok", usage=None):
+    return {
+        "choices": [{"message": {"content": content}}],
+        "usage": usage
+        or {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
 
 
 class LLMTests(unittest.TestCase):
@@ -15,7 +40,7 @@ class LLMTests(unittest.TestCase):
 
     def test_generate_filter_from_llm_json(self):
         client = LLMClient({"LLM_API_KEY": "test"})
-        client.chat = lambda system, user: (
+        client.chat = lambda system, user, **kwargs: (
             '{"name":"Serveurs en Allemagne","countries":["DE"],'
             '"cores":null,"threads":null,"max_price_ttc":null,"min_ram_gb":null}'
         )
@@ -31,7 +56,7 @@ class LLMTests(unittest.TestCase):
 
     def test_generate_filter_uses_description_disk_fallback(self):
         client = LLMClient({"LLM_API_KEY": "test"})
-        client.chat = lambda system, user: (
+        client.chat = lambda system, user, **kwargs: (
             '{"name":"France 8c/16t","countries":["FR"],'
             '"cores":8,"threads":16}'
         )
@@ -49,7 +74,7 @@ class LLMTests(unittest.TestCase):
         client = LLMClient({"LLM_API_KEY": "test"})
         captured = {}
 
-        def fake_chat(system, user):
+        def fake_chat(system, user, **kwargs):
             captured["system"] = system
             return (
                 '{"name":"France sans SATA","countries":["FR"],'
@@ -65,15 +90,32 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(filter.exclude_disk_types, ["SATA"])
         self.assertIn("hors SATA", filter.name)
 
-    def test_default_model_is_large(self):
-        self.assertEqual(LLMClient({}).model, "mistral-large-latest")
+    def test_filter_generation_uses_low_reasoning_and_200_tokens(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        captured = {}
+
+        def fake_chat(system, user, **kwargs):
+            captured.update(kwargs)
+            return '{"name":"Filtre","countries":["FR"]}'
+
+        client.chat = fake_chat
+        client.generate_filter("serveurs en France")
+
+        self.assertEqual(captured["max_tokens"], 200)
+        self.assertEqual(captured["reasoning_effort"], "low")
+
+    def test_default_model_is_flash(self):
+        self.assertEqual(LLMClient({}).model, "mistral-5-flash")
+        self.assertEqual(LLMClient({"MISTRAL_MODEL": "custom"}).model, "custom")
+        self.assertEqual(LLMClient({"LLM_MODEL": "old-model"}).model, "mistral-5-flash")
 
     def test_analysis_prompt_contains_budget_thresholds(self):
         client = LLMClient({"LLM_API_KEY": "test"})
         captured = {}
 
-        def fake_chat(system, user):
+        def fake_chat(system, user, **kwargs):
             captured["user"] = user
+            captured["options"] = kwargs
             return "analyse"
 
         client.chat = fake_chat
@@ -101,6 +143,9 @@ class LLMTests(unittest.TestCase):
         self.assertIn("+30 %", captured["user"])
         self.assertIn("+50 %", captured["user"])
         self.assertIn("au-delà de +75 %", captured["user"])
+        self.assertEqual(captured["options"]["max_tokens"], 300)
+        self.assertEqual(captured["options"]["reasoning_effort"], "low")
+        self.assertEqual(captured["options"]["prompt_cache_key"], PROMPT_CACHE_KEY)
 
     def test_chat_handles_list_content(self):
         class FakeResponse:
@@ -131,6 +176,123 @@ class LLMTests(unittest.TestCase):
         }
         with patch("scanovhweb.llm.urlopen", return_value=FakeResponse(payload)):
             self.assertEqual(client.chat("system", "user"), "Bonjour le monde")
+    def test_reasoning_400_retries_without_parameter(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        requests = []
+        error = HTTPError(
+            "https://api.mistral.ai/v1/chat/completions",
+            400,
+            "Bad Request",
+            {},
+            BytesIO(b'{"message":"Invalid reasoning_effort"}'),
+        )
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            if len(requests) == 1:
+                raise error
+            return FakeResponse(completion_payload())
+
+        with patch("scanovhweb.llm.urlopen", side_effect=fake_urlopen):
+            content = client.chat("system", "user", reasoning_effort="low")
+
+        self.assertEqual(content, "ok")
+        self.assertEqual(len(requests), 2)
+        first_payload = json.loads(requests[0].data)
+        second_payload = json.loads(requests[1].data)
+        self.assertEqual(first_payload["reasoning_effort"], "low")
+        self.assertNotIn("reasoning_effort", second_payload)
+
+    def test_batch_reasoning_400_retries_without_parameter(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        uploads = []
+        job_requests = []
+
+        def fake_upload(content):
+            uploads.append(content)
+            return f"file-{len(uploads)}"
+
+        def fake_request_json(method, path, payload=None):
+            job_requests.append(payload)
+            if len(job_requests) == 1:
+                raise LLMAPIError(400, "Invalid reasoning_effort")
+            return {"id": "job-1", "status": "QUEUED"}
+
+        client._upload_batch_file = fake_upload
+        client._request_json = fake_request_json
+        client.create_batch([("variant-1", "system", "user")])
+
+        self.assertEqual(len(uploads), 2)
+        first_body = json.loads(uploads[0])["body"]
+        second_body = json.loads(uploads[1])["body"]
+        self.assertEqual(first_body["reasoning_effort"], "low")
+        self.assertNotIn("reasoning_effort", second_body)
+        self.assertEqual(len(job_requests), 2)
+
+    def test_batch_jsonl_and_result_usage(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        variant = SimpleNamespace(
+            key="variant-1",
+            server="SYS-3",
+            cores=8,
+            threads=16,
+            ram="32 Go",
+            disks="2 × 512 Go NVMe",
+            cpu_model="Intel Xeon",
+            cpu_frequency="3,7-5",
+            price_ttc=120.0,
+        )
+        uploaded = {}
+        def fake_upload(content):
+            uploaded["content"] = content
+            return "file-1"
+
+        client._upload_batch_file = fake_upload
+        captured = {}
+
+        def fake_request_json(method, path, payload=None):
+            captured["method"] = method
+            captured["path"] = path
+            captured["payload"] = payload
+            return {"id": "job-1", "status": "SUCCESS", "output_file": "out-1"}
+
+        client._request_json = fake_request_json
+        job = client.create_variant_batch(ReferenceConfig(price_ttc=100.0), [variant])
+
+        line = json.loads(uploaded["content"].decode("utf-8").strip())
+        self.assertEqual(line["custom_id"], "variant-1")
+        self.assertEqual(line["body"]["model"], "mistral-5-flash")
+        self.assertEqual(line["body"]["max_tokens"], 300)
+        self.assertEqual(line["body"]["temperature"], 0.2)
+        self.assertEqual(line["body"]["reasoning_effort"], "low")
+        self.assertEqual(line["body"]["prompt_cache_key"], PROMPT_CACHE_KEY)
+        self.assertEqual(captured["path"], "/batch/jobs")
+        self.assertEqual(captured["payload"]["endpoint"], "/v1/chat/completions")
+
+        result = {
+            "custom_id": "variant-1",
+            "response": {
+                "status_code": 200,
+                "body": {
+                    "choices": [{"message": {"content": "analyse batch"}}],
+                    "usage": {
+                        "prompt_tokens": 20,
+                        "completion_tokens": 7,
+                        "total_tokens": 27,
+                        "prompt_tokens_details": {"cached_tokens": 10},
+                    },
+                },
+            },
+        }
+        client._request_bytes = lambda method, path: json.dumps(result).encode("utf-8")
+        analyses, warnings = client.download_batch_results(job)
+
+        self.assertEqual(analyses, {"variant-1": "analyse batch"})
+        self.assertEqual(warnings, [])
+        usage = client.usage_summary()
+        self.assertEqual(usage["calls"], 1)
+        self.assertEqual(usage["total_tokens"], 27)
+        self.assertEqual(usage["cached_tokens"], 10)
 
 
 if __name__ == "__main__":

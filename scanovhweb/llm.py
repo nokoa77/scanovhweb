@@ -1,6 +1,9 @@
 import json
+import logging
 import os
 import uuid
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from .disks import (
@@ -10,41 +13,195 @@ from .disks import (
 )
 from .models import Filters, OfferVariant, ReferenceConfig
 
+logger = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "mistral-5-flash"
+DEFAULT_REASONING_EFFORT = "high"
+ANALYSIS_MAX_TOKENS = 300
+FILTER_MAX_TOKENS = 200
+PROMPT_CACHE_KEY = "scanovhweb-reference"
+
+
+class LLMAPIError(RuntimeError):
+    def __init__(self, status: int | None, message: str):
+        super().__init__(message)
+        self.status = status
+
 
 class LLMClient:
     def __init__(self, env=None):
         env = env if env is not None else os.environ
         self.api_key = env.get("LLM_API_KEY", "")
         self.base_url = env.get("LLM_BASE_URL", "https://api.mistral.ai/v1").rstrip("/")
-        self.model = env.get("LLM_MODEL", "mistral-large-latest")
+        self.model = env.get("MISTRAL_MODEL") or DEFAULT_MODEL
+        self.default_reasoning_effort = env.get(
+            "LLM_REASONING_EFFORT", DEFAULT_REASONING_EFFORT
+        )
         self.timeout = int(env.get("LLM_TIMEOUT", "60") or 60)
+        self.batch_poll_interval = float(env.get("LLM_BATCH_POLL_INTERVAL", "30"))
+        self.reset_usage()
 
     @property
     def enabled(self) -> bool:
         return bool(self.api_key)
 
-    def chat(self, system_prompt: str, user_prompt: str) -> str:
+    def reset_usage(self) -> None:
+        self._usage = {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cached_tokens": 0,
+        }
+
+    def usage_summary(self) -> dict[str, int]:
+        return dict(self._usage)
+
+    def _record_usage(self, usage: dict | None) -> None:
+        usage = usage or {}
+        prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
+        completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+        total_value = usage.get("total_tokens")
+        total_tokens = (
+            int(total_value)
+            if total_value is not None
+            else prompt_tokens + completion_tokens
+        )
+        details = usage.get("prompt_tokens_details") or {}
+        cached_tokens = int(
+            details.get("cached_tokens", usage.get("cached_tokens", 0)) or 0
+        )
+        self._usage["prompt_tokens"] += prompt_tokens
+        self._usage["completion_tokens"] += completion_tokens
+        self._usage["total_tokens"] += total_tokens
+        self._usage["cached_tokens"] += cached_tokens
+
+    @staticmethod
+    def _error_message(body: bytes) -> str:
+        text = body.decode("utf-8", errors="replace").strip()
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict):
+                message = data.get("message") or data.get("error") or data
+                if isinstance(message, dict):
+                    message = message.get("message") or str(message)
+                return str(message)[:500]
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+        return text[:500] or "Erreur API inconnue"
+
+    def _request_bytes(
+        self,
+        method: str,
+        path: str,
+        data: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> bytes:
         if not self.enabled:
             raise RuntimeError("LLM_API_KEY manquant dans .env")
+        request_headers = {"Authorization": f"Bearer {self.api_key}"}
+        if headers:
+            request_headers.update(headers)
+        if data is not None and "Content-Type" not in request_headers:
+            request_headers["Content-Type"] = "application/json"
+        request = Request(
+            f"{self.base_url}{path}",
+            data=data,
+            headers=request_headers,
+            method=method,
+        )
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                return response.read()
+        except HTTPError as exc:
+            raise LLMAPIError(exc.code, self._error_message(exc.read())) from exc
+        except URLError as exc:
+            raise LLMAPIError(None, f"LLM request failed: {exc.reason}") from exc
+
+    def _request_json(
+        self, method: str, path: str, payload: dict | None = None
+    ):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        raw = self._request_bytes(method, path, data)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("LLM réponse JSON invalide") from exc
+
+    @staticmethod
+    def _is_reasoning_error(error: LLMAPIError) -> bool:
+        message = str(error).lower()
+        return "reasoning" in message or "effort" in message
+
+    def _chat_request(self, payload: dict, allow_fallback: bool = True) -> dict:
+        try:
+            return self._request_json("POST", "/chat/completions", payload)
+        except LLMAPIError as exc:
+            if (
+                allow_fallback
+                and exc.status == 400
+                and "reasoning_effort" in payload
+                and self._is_reasoning_error(exc)
+            ):
+                logger.warning(
+                    "reasoning_effort refusé par le modèle %s ; nouvelle tentative sans ce paramètre",
+                    self.model,
+                )
+                retry_payload = dict(payload)
+                retry_payload.pop("reasoning_effort", None)
+                return self._chat_request(retry_payload, allow_fallback=False)
+            raise
+
+    def _build_chat_payload(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+        reasoning_effort: str | None,
+        prompt_cache_key: str | None,
+        temperature: float = 0.2,
+    ) -> dict:
         payload = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": 0.2,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
         }
-        request = Request(
-            f"{self.base_url}/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
+        if reasoning_effort is not None:
+            payload["reasoning_effort"] = reasoning_effort
+        if prompt_cache_key:
+            payload["prompt_cache_key"] = prompt_cache_key
+        return payload
+
+    def chat(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int = ANALYSIS_MAX_TOKENS,
+        reasoning_effort: str | None = None,
+        prompt_cache_key: str | None = None,
+        temperature: float = 0.2,
+    ) -> str:
+        if not self.enabled:
+            raise RuntimeError("LLM_API_KEY manquant dans .env")
+        self._usage["calls"] += 1
+        if reasoning_effort is None:
+            reasoning_effort = self.default_reasoning_effort
+        payload = self._build_chat_payload(
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            prompt_cache_key=prompt_cache_key,
+            temperature=temperature,
         )
-        with urlopen(request, timeout=self.timeout) as response:
-            data = json.load(response)
+        data = self._chat_request(payload)
+        self._record_usage(data.get("usage"))
         return self._content_text(data["choices"][0]["message"]["content"])
 
     @staticmethod
@@ -85,7 +242,12 @@ class LLMClient:
             "Le nom doit mentionner tous les critères demandés, notamment les types de disques. "
             "Réponds uniquement avec le JSON."
         )
-        content = self.chat(system_prompt, description)
+        content = self.chat(
+            system_prompt,
+            description,
+            max_tokens=FILTER_MAX_TOKENS,
+            reasoning_effort="low",
+        )
         data = self._extract_json(content)
         countries = data.get("countries") or ["FR"]
         if isinstance(countries, str):
@@ -129,7 +291,10 @@ class LLMClient:
             exclude_disk_types=exclude_disk_types,
         )
 
-    def analyze_variant(self, reference: ReferenceConfig, variant: OfferVariant) -> str:
+    @staticmethod
+    def variant_prompts(
+        reference: ReferenceConfig, variant: OfferVariant
+    ) -> tuple[str, str]:
         if variant.price_ttc is not None:
             price_text = f"{variant.price_ttc:.2f} € TTC/mois"
             delta = variant.price_ttc - reference.price_ttc
@@ -165,7 +330,135 @@ au-delà de +75 % c'est trop cher. Variation de cette variante : {delta_percent_
 
 Réponds en français en une phrase courte qui résume si cette variante est intéressante,
 en mentionnant le prix et les bénéfices."""
-        return self.chat(
+        return (
             "Tu compares des configurations de serveurs dédiés et réponds en une phrase courte en français.",
             user_prompt,
         )
+
+    def analyze_variant(self, reference: ReferenceConfig, variant: OfferVariant) -> str:
+        system_prompt, user_prompt = self.variant_prompts(reference, variant)
+        return self.chat(
+            system_prompt,
+            user_prompt,
+            max_tokens=ANALYSIS_MAX_TOKENS,
+            reasoning_effort="low",
+            prompt_cache_key=PROMPT_CACHE_KEY,
+        )
+
+    def _upload_batch_file(self, content: bytes) -> str:
+        boundary = uuid.uuid4().hex
+        prefix = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="purpose"\r\n\r\n'
+            "batch\r\n"
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="scanovhweb.jsonl"\r\n'
+            "Content-Type: application/jsonl\r\n\r\n"
+        ).encode("utf-8")
+        body = prefix + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        raw = self._request_bytes(
+            "POST",
+            "/files",
+            body,
+            {"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            return json.loads(raw.decode("utf-8"))["id"]
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+            raise RuntimeError("Réponse de téléversement Batch invalide") from exc
+
+    def create_batch(self, requests: list[tuple[str, str, str]]) -> dict:
+        if not self.enabled:
+            raise RuntimeError("LLM_API_KEY manquant dans .env")
+        if not requests:
+            raise ValueError("Aucun appel à ajouter au batch")
+        self._usage["calls"] += len(requests)
+        retry_without_reasoning = False
+        while True:
+            lines = []
+            for custom_id, system_prompt, user_prompt in requests:
+                payload = self._build_chat_payload(
+                    system_prompt,
+                    user_prompt,
+                    max_tokens=ANALYSIS_MAX_TOKENS,
+                    reasoning_effort=None if retry_without_reasoning else "low",
+                    prompt_cache_key=PROMPT_CACHE_KEY,
+                )
+                lines.append(
+                    json.dumps(
+                        {"custom_id": custom_id, "body": payload},
+                        ensure_ascii=False,
+                    )
+                )
+            content = ("\n".join(lines) + "\n").encode("utf-8")
+            try:
+                file_id = self._upload_batch_file(content)
+                return self._request_json(
+                    "POST",
+                    "/batch/jobs",
+                    {
+                        "input_files": [file_id],
+                        "model": self.model,
+                        "endpoint": "/v1/chat/completions",
+                    },
+                )
+            except LLMAPIError as exc:
+                if (
+                    not retry_without_reasoning
+                    and exc.status == 400
+                    and self._is_reasoning_error(exc)
+                ):
+                    logger.warning(
+                        "reasoning_effort refusé pour le batch %s ; nouvelle tentative sans ce paramètre",
+                        self.model,
+                    )
+                    retry_without_reasoning = True
+                    continue
+                raise
+
+    def create_variant_batch(
+        self, reference: ReferenceConfig, variants: list[OfferVariant]
+    ) -> dict:
+        requests = []
+        for variant in variants:
+            system_prompt, user_prompt = self.variant_prompts(reference, variant)
+            requests.append((variant.key, system_prompt, user_prompt))
+        return self.create_batch(requests)
+
+    def get_batch_job(self, job_id: str) -> dict:
+        return self._request_json(
+            "GET", f"/batch/jobs/{quote(job_id, safe='')}"
+        )
+
+    def download_batch_results(
+        self, job: dict
+    ) -> tuple[dict[str, str], list[str]]:
+        output_file = job.get("output_file")
+        if not output_file:
+            raise RuntimeError("Le job Batch n'a pas de fichier de résultats")
+        raw = self._request_bytes(
+            "GET", f"/files/{quote(str(output_file), safe='')}/content"
+        )
+        analyses: dict[str, str] = {}
+        warnings: list[str] = []
+        for line in raw.decode("utf-8").splitlines():
+            if not line.strip():
+                continue
+            result = json.loads(line)
+            custom_id = str(result.get("custom_id", ""))
+            response = result.get("response") or {}
+            status = response.get("status_code")
+            body = response.get("body") or {}
+            if status != 200:
+                warnings.append(f"Batch {custom_id}: HTTP {status}")
+                continue
+            try:
+                content = self._content_text(
+                    body["choices"][0]["message"]["content"]
+                )
+            except (KeyError, IndexError, TypeError) as exc:
+                warnings.append(f"Batch {custom_id}: réponse invalide")
+                continue
+            analyses[custom_id] = content
+            self._record_usage(body.get("usage"))
+        return analyses, warnings

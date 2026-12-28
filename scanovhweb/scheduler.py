@@ -52,8 +52,9 @@ class ScanScheduler:
             if slot is not None and not self._same_slot(
                 slot, self.store.last_auto_scan()
             ):
-                self.store.set_last_auto_scan(slot.isoformat())
-                self.manager.start_scan(auto=True)
+                started = self.manager.start_scan(auto=True)
+                if started is not False:
+                    self.store.set_last_auto_scan(slot.isoformat())
             self._stop.wait(self.interval)
 
     def start(self) -> None:
