@@ -6,7 +6,8 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 
 - Configuration d’un serveur de référence avec prix TTC et caractéristiques, sauvegardée dans `data/state.json`.
 - Filtres : **France + 8c/16t** par défaut, **tous les serveurs France**, et jusqu’à 5 filtres personnalisés générés par LLM, avec critères SSD/NVMe/SATA à inclure ou exclure.
-- Scan manuel et scans automatiques à **9h, 12h, 15h et 18h**, avec **Europe/Paris** comme fuseau par défaut.
+- Scan manuel et scans automatiques planifiables depuis l’accueil, avec une plage horaire, un intervalle et une minute configurables. Par défaut : **9h, 12h, 15h et 18h**.
+- Interface responsive avec navigation claire, cartes de configuration distinctes et tableaux adaptés aux smartphones.
 - Historique de tous les scans, persisté dans `data/state.json` ; l’accueil n’affiche que les 10 derniers scans et les anciens sont dans `/archives`.
 - Mention **ISO** pour un scan identique au précédent, avec lien vers le détail complet.
 - Dates des scans converties dans le fuseau configuré et affichées sans les secondes.
@@ -44,6 +45,12 @@ docker run --rm --network host --env-file .env -v "$PWD/data:/data" scanovhweb
 python3 -m scanovhweb
 ```
 
+## Planification
+
+Le formulaire **Planification des scans** de l’accueil permet d’activer ou désactiver les scans automatiques et de choisir l’heure de début, l’heure de fin, l’intervalle en heures et la minute. La configuration est conservée dans `data/state.json` et prise en compte par le planificateur sans redémarrage.
+
+Pour un scan toutes les heures à la minute 32, renseigne **début 0h**, **fin 23h**, **intervalle 1 h** et **minute 32**. Les scans auront alors lieu à 00:32, 01:32, etc., dans le fuseau configuré.
+
 ## Fuseau horaire
 
 Le fuseau utilisé pour les scans automatiques, les dates et le dernier scan automatique est configurable avec `APP_TIMEZONE` dans `.env`. La valeur par défaut est `Europe/Paris` ; utilisez un fuseau IANA comme `Europe/Paris`, `Europe/London` ou `UTC`.
@@ -67,7 +74,7 @@ Les filtres de disques sont générés avec des champs structurés et sont aussi
 
 ## API locale
 
-- `/api/status` : état du scan, progression et erreur éventuelle.
+- `/api/status` : état du scan, progression, planification et erreur éventuelle.
 - `/api/servers` : variantes du dernier scan.
 - `/api/report` : rapport complet du dernier scan.
 - `/api/history` : historique de tous les scans.

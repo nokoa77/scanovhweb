@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from scanovhweb.models import ScanSchedule
 from scanovhweb.scheduler import ScanScheduler
 
 
@@ -18,6 +19,27 @@ class SchedulerTests(unittest.TestCase):
         )
         self.assertIsNone(ScanScheduler.slot_for(datetime(2026, 1, 1, 10, 0)))
         self.assertIsNone(ScanScheduler.slot_for(datetime(2026, 1, 1, 19, 0)))
+
+    def test_custom_hourly_schedule_with_minute(self):
+        schedule = ScanSchedule(
+            start_hour=0, end_hour=23, interval_hours=1, minute=32
+        )
+        self.assertEqual(len(schedule.hours()), 24)
+        slot = ScanScheduler.slot_for(datetime(2026, 1, 1, 10, 32), schedule)
+        self.assertEqual((slot.hour, slot.minute), (10, 32))
+        self.assertIsNone(ScanScheduler.slot_for(datetime(2026, 1, 1, 10, 31), schedule))
+        self.assertEqual(
+            ScanScheduler.slot_for(datetime(2026, 1, 1, 10, 45), schedule).minute,
+            32,
+        )
+
+    def test_disabled_schedule_and_validation(self):
+        schedule = ScanSchedule(enabled=False)
+        self.assertIsNone(ScanScheduler.slot_for(datetime(2026, 1, 1, 9, 0), schedule))
+        with self.assertRaises(ValueError):
+            ScanSchedule(start_hour=20, end_hour=8)
+        with self.assertRaises(ValueError):
+            ScanSchedule(minute=60)
 
     def test_same_slot_compares_instants_across_timezones(self):
         slot = datetime(2026, 1, 1, 9, tzinfo=ZoneInfo("Europe/Paris"))

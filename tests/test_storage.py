@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scanovhweb.models import Filters, ReferenceConfig
+from scanovhweb.models import Filters, ReferenceConfig, ScanSchedule
 from scanovhweb.storage import StateStore
 
 
@@ -75,6 +75,24 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(reloaded.scan_history()[0]["scanned_at"], "now")
             self.assertEqual(reloaded.scan_history()[1]["scanned_at"], "later")
             self.assertEqual(reloaded.report()["scanned_at"], "later")
+
+    def test_scan_schedule_persistence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "state.json"
+            store = StateStore(path)
+            store.save_scan_schedule(
+                ScanSchedule(
+                    start_hour=0, end_hour=23, interval_hours=1, minute=32
+                )
+            )
+
+            reloaded = StateStore(path)
+            schedule = reloaded.scan_schedule()
+            self.assertTrue(schedule.enabled)
+            self.assertEqual(schedule.start_hour, 0)
+            self.assertEqual(schedule.end_hour, 23)
+            self.assertEqual(schedule.interval_hours, 1)
+            self.assertEqual(schedule.minute, 32)
 
 
 if __name__ == "__main__":

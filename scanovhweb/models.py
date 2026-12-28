@@ -80,6 +80,43 @@ class Filters:
 
 
 @dataclass
+class ScanSchedule:
+    enabled: bool = True
+    start_hour: int = 9
+    end_hour: int = 18
+    interval_hours: int = 3
+    minute: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.start_hour <= 23:
+            raise ValueError("L’heure de début doit être entre 0 et 23")
+        if not 0 <= self.end_hour <= 23:
+            raise ValueError("L’heure de fin doit être entre 0 et 23")
+        if self.start_hour > self.end_hour:
+            raise ValueError("L’heure de début doit précéder l’heure de fin")
+        if not 1 <= self.interval_hours <= 24:
+            raise ValueError("L’intervalle doit être entre 1 et 24 heures")
+        if not 0 <= self.minute <= 59:
+            raise ValueError("La minute doit être entre 0 et 59")
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ScanSchedule":
+        return cls(
+            enabled=bool(data.get("enabled", True)),
+            start_hour=int(data.get("start_hour", 9)),
+            end_hour=int(data.get("end_hour", 18)),
+            interval_hours=int(data.get("interval_hours", 3)),
+            minute=int(data.get("minute", 0)),
+        )
+
+    def hours(self) -> set[int]:
+        return set(range(self.start_hour, self.end_hour + 1, self.interval_hours))
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class CatalogOffer:
     id: str
     name: str

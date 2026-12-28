@@ -2,6 +2,7 @@ from datetime import datetime
 from threading import Event, Thread
 
 from .manager import ScanManager
+from .models import ScanSchedule
 from .storage import StateStore
 from .timezone import get_timezone
 
@@ -23,11 +24,17 @@ class ScanScheduler:
         self._stop = Event()
         self._thread: Thread | None = None
 
-    @classmethod
-    def slot_for(cls, now: datetime) -> datetime | None:
-        if now.hour not in cls.SLOT_HOURS:
+    @staticmethod
+    def slot_for(
+        now: datetime, schedule: ScanSchedule | None = None
+    ) -> datetime | None:
+        schedule = schedule or ScanSchedule()
+        if not schedule.enabled or now.hour not in schedule.hours():
             return None
-        return now.replace(minute=0, second=0, microsecond=0)
+        slot = now.replace(minute=schedule.minute, second=0, microsecond=0)
+        if now < slot:
+            return None
+        return slot
 
     @staticmethod
     def _same_slot(slot: datetime, value: str | None) -> bool:
@@ -40,7 +47,8 @@ class ScanScheduler:
 
     def run(self) -> None:
         while not self._stop.is_set():
-            slot = self.slot_for(datetime.now(self.tz))
+            schedule = self.store.scan_schedule()
+            slot = self.slot_for(datetime.now(self.tz), schedule)
             if slot is not None and not self._same_slot(
                 slot, self.store.last_auto_scan()
             ):
