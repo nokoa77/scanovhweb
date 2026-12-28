@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 
 from .llm import LLMClient
 from .manager import ScanManager
-from .models import Filters, ReferenceConfig, ScanSchedule
+from .models import Filters, ReferenceConfig, ScanSchedule, variant_price_sort_key
 from .notifier import EmailNotifier
 from .storage import StateStore
 from .timezone import get_timezone
@@ -17,6 +17,11 @@ from .timezone import get_timezone
 PAGE_CSS = """
 :root{--ink:#17233c;--muted:#667085;--primary:#5b5bd6;--primary-dark:#4343a6;--accent:#0e9f8a;--accent-soft:#e6f7f3;--danger:#c4320a;--warning:#8a5a00;--bg:#f4f6fb;--card:#fff;--line:#e4e7ec;--soft:#f8f9fc}
 *{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.5}main{max-width:1400px;margin:auto;padding:1.5rem}a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline}.app-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.25rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;font-weight:700;color:var(--primary);margin:0 0 .25rem}h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;margin:.2rem 0 .5rem;color:var(--ink)}h2{font-size:1.15rem;margin:0 0 .75rem}.header-meta,.muted,small,.help{color:var(--muted)}.status-pill{display:inline-flex;align-items:center;gap:.4rem;background:var(--accent-soft);color:#087b6c;padding:.4rem .7rem;border-radius:999px;font-size:.8rem;font-weight:700;white-space:nowrap}.status-pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}.top-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem}.top-nav a{padding:.45rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:white;font-weight:600}.card{background:var(--card);padding:1.25rem;margin:1rem 0;border:1px solid var(--line);border-radius:1rem;box-shadow:0 4px 16px #17233c08}.card-header{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start}.card-header p{margin:.2rem 0 0}.hero{background:linear-gradient(135deg,#17233c,#343a78);color:white;border:0}.hero h2,.hero p{color:white}.hero .muted{color:#d9def5}.hero .status-pill{background:#ffffff20;color:white}.hero .status-pill::before{background:#6ee7d0}.hero button{background:white;color:var(--ink);border-color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1rem}.settings-grid .card{margin:0}label{display:block;font-size:.88rem;font-weight:600}input,select{width:100%;padding:.65rem .7rem;margin-top:.3rem;border:1px solid #cfd4df;border-radius:.55rem;background:white;color:var(--ink);font:inherit}input:focus,select:focus{outline:3px solid #5b5bd622;border-color:var(--primary)}.check{display:flex;align-items:center;gap:.55rem;font-weight:600}.check input{width:auto;margin:0;accent-color:var(--primary)}button,.button{display:inline-block;padding:.65rem 1rem;margin-top:.8rem;cursor:pointer;background:var(--primary);color:white;border:1px solid var(--primary);border-radius:.6rem;font-weight:700}button:hover{background:var(--primary-dark)}button.secondary{background:white;color:var(--primary)}button:disabled{opacity:.55;cursor:not-allowed}.help{font-size:.82rem;margin:.65rem 0}.error{color:var(--danger);background:#fff1f0;padding:.75rem;border-radius:.6rem}.warning{color:var(--warning)}small{color:var(--muted)}.badge{display:inline-block;padding:.15rem .45rem;border-radius:.4rem;background:#eef0ff;color:var(--primary);font-size:.75rem;font-weight:700}.badge.new{background:#fff4cc;color:#8a5a00}.iso{background:#f0fdf9;border-color:#b7e7dc}.schedule-summary{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}.schedule-summary span{background:var(--soft);border:1px solid var(--line);padding:.35rem .55rem;border-radius:.5rem;font-size:.85rem}.hero .schedule-summary span{background:#ffffff12;border-color:#ffffff30;color:white}.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:.75rem}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.7rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef0ff;color:var(--ink);font-size:.8rem}tr.new{background:#fff9e6}tbody tr:last-child td{border-bottom:0}@media(max-width:700px){main{padding:1rem}.app-header{display:block}.status-pill{margin-top:.75rem}.card{padding:1rem;border-radius:.8rem}.settings-grid{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.table-wrap{border:0;overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tr{margin-bottom:1rem;border:1px solid var(--line);border-radius:.75rem;overflow:hidden;background:white}td{display:flex;justify-content:space-between;gap:1rem;padding:.55rem .7rem;border-bottom:1px solid var(--line)}td:last-child{border-bottom:0}td::before{content:attr(data-label);font-weight:700;color:var(--muted);flex:0 0 42%}td>*{min-width:0}th,td{font-size:.9rem}.top-nav a{flex:1;text-align:center}}
+"""
+
+PAGE_CSS += """
+.screen{display:none}.screen.active{display:block}.bottom-nav{display:none}.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin:1rem 0}.kpi{background:var(--card);border:1px solid var(--line);border-radius:.9rem;padding:1rem;text-align:center}.kpi strong{display:block;font-size:clamp(1.1rem,3vw,1.65rem);color:var(--primary)}.kpi span{display:block;color:var(--muted);font-size:.8rem;margin-top:.2rem}.best-offer{background:var(--accent-soft);border:1px solid #b7e7dc;border-radius:1rem;padding:1.1rem;margin:1rem 0}.best-offer h3{margin:.2rem 0}.best-offer .offer-price{color:var(--ink)}.home-highlights .button{margin-top:.5rem}.offer-card{background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1rem;box-shadow:0 3px 12px #17233c08}.offer-card.new{border-color:#e7c66a}.offer-card-top{display:flex;justify-content:space-between;gap:.75rem;align-items:flex-start}.offer-card h3{margin:0;font-size:1.05rem}.offer-card p{margin:.25rem 0}.offer-price{text-align:right;flex:none}.offer-price strong{display:block;font-size:1.25rem;color:var(--primary)}.offer-price small{display:block}.offer-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin:.75rem 0}.offer-chips span{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.25rem .5rem;font-size:.78rem}.offer-meta{font-size:.85rem;color:var(--muted)}.offer-meta strong{color:var(--ink)}.offer-details{margin-top:.65rem}.offer-details summary{cursor:pointer;color:var(--primary);font-weight:700}.offer-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.5rem;margin:.8rem 0}.offer-detail-grid p{background:var(--soft);border-radius:.55rem;padding:.55rem;margin:0}.offer-detail-grid span{display:block;color:var(--muted);font-size:.75rem}.offer-detail-grid strong{display:block;font-size:.88rem}.llm-note{background:#eef0ff;border-radius:.65rem;padding:.7rem;font-size:.88rem}.mobile-offers{display:none}.desktop-table{display:block}.badge.good{background:var(--accent-soft);color:#087b6c}.badge.bad{background:#fff1f0;color:var(--danger)}.tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.1rem;height:1.1rem;padding:0 .25rem;border-radius:999px;background:var(--danger);color:white;font-size:.68rem}.bottom-nav a.active{color:var(--primary)}.top-nav a.active{border-color:var(--primary);color:var(--primary)}
+@media(max-width:700px){main{padding-bottom:6rem}.top-nav{display:none}.bottom-nav{display:flex;position:fixed;z-index:50;left:0;right:0;bottom:0;background:#12151d;border-top:1px solid #2a3042;padding:.55rem .35rem calc(.55rem + env(safe-area-inset-bottom));box-shadow:0 -5px 20px #17233c20}.bottom-nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:.15rem;color:#aab2c5;font-size:.72rem;font-weight:700;text-decoration:none;position:relative;padding:.2rem}.bottom-nav a .tab-icon{font-size:1.1rem;line-height:1}.bottom-nav a.active{color:#aab7ff}.bottom-nav .tab-count{position:absolute;top:-.35rem;right:18%}.desktop-table{display:none}.mobile-offers{display:grid;gap:.75rem}.kpis{gap:.45rem}.kpi{padding:.75rem .35rem}.kpi strong{font-size:1.05rem}.offer-card-top{display:block}.offer-price{text-align:left;margin-top:.55rem}.offer-price strong{display:inline;font-size:1.35rem}.offer-price small{display:inline;margin-left:.3rem}.offer-detail-grid{grid-template-columns:1fr}.app-header .status-pill{white-space:normal}}
 """
 
 
@@ -93,6 +98,127 @@ def _schedule_description(schedule: ScanSchedule) -> str:
     )
 
 
+def _installation_label(variant: dict) -> str:
+    ht = variant.get("installation_ht")
+    ttc = variant.get("installation_ttc")
+    if ht is None and ttc is None:
+        return "—"
+    labels = []
+    if ht is not None:
+        labels.append(f"{_price(ht)} HT")
+    if ttc is not None:
+        labels.append(f"{_price(ttc)} TTC")
+    return " · ".join(labels)
+
+
+def _difference_label(price_ttc: float | None, reference: ReferenceConfig) -> str:
+    if price_ttc is None:
+        return "—"
+    delta = price_ttc - reference.price_ttc
+    return f"{delta:+.2f} €".replace(".", ",")
+
+
+def _render_variant_card(
+    variant: dict, reference: ReferenceConfig, new_keys: set[str]
+) -> str:
+    key = variant.get("key", "")
+    is_new = key in new_keys
+    new_badge = ' <span class="badge new">Nouvelle</span>' if is_new else ""
+    card_class = "offer-card new" if is_new else "offer-card"
+    cpu_base, cpu_max = _cpu_speeds(variant.get("cpu_frequency", ""))
+    price_ttc = variant.get("price_ttc")
+    difference = _difference_label(price_ttc, reference)
+    installation = _installation_label(variant)
+    availability = _escape(_availability_label(variant.get("availability", "")))
+    return f"""<article class="{card_class}">
+<div class="offer-card-top"><div><h3>{_escape(variant.get('server', ''))}{new_badge}</h3><p class="muted">{_escape(variant.get('plan_code', ''))} · {_escape(variant.get('location', ''))}</p></div><div class="offer-price"><strong>{_price(price_ttc)}</strong><small>TTC/mois</small></div></div>
+<div class="offer-chips"><span>{_escape(variant.get('cores', ''))} c / {_escape(variant.get('threads', ''))} t</span><span>{_escape(variant.get('ram', ''))}</span><span>{_escape(variant.get('disks', ''))}</span><span>{availability}</span></div>
+<p class="offer-meta"><strong>Installation :</strong> {_escape(installation)}<br><strong>Écart référence :</strong> {_escape(difference)}</p>
+<details class="offer-details"><summary>Voir la fiche complète</summary>
+<div class="offer-detail-grid">
+<p><span>CPU</span><strong>{_escape(variant.get('cpu_model', ''))}</strong></p>
+<p><span>Fréquences</span><strong>{_escape(_format_ghz(cpu_base))} / {_escape(_format_ghz(cpu_max))}</strong></p>
+<p><span>Prix HT</span><strong>{_price(variant.get('price_ht'))}</strong></p>
+<p><span>Disponibilité</span><strong>{availability}</strong></p>
+<p><span>Configuration</span><strong>{_escape(variant.get('configuration', ''))}</strong></p>
+</div>
+<p class="llm-note"><strong>Analyse LLM :</strong> {_escape(variant.get('llm_analysis') or '—')}</p>
+<a class="button" href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir chez OVH</a>
+</details></article>"""
+
+
+def _render_home_highlights(report: dict | None, reference: ReferenceConfig) -> str:
+    variants = sorted(
+        (report or {}).get("variants", []), key=variant_price_sort_key
+    )
+    best = next(
+        (variant for variant in variants if variant.get("price_ttc") is not None),
+        None,
+    )
+    best_price = _price(best.get("price_ttc")) if best else "—"
+    best_difference = (
+        _difference_label(best.get("price_ttc"), reference) if best else "—"
+    )
+    kpis = f"""<div class="kpis">
+<div class="kpi"><strong>{len(variants)}</strong><span>offres disponibles</span></div>
+<div class="kpi"><strong>{best_price}</strong><span>meilleur prix TTC</span></div>
+<div class="kpi"><strong>{_escape(best_difference)}</strong><span>écart vs référence</span></div>
+</div>"""
+    if best:
+        best_card = f"""<article class="best-offer">
+<p class="eyebrow">Meilleure affaire</p><h3>{_escape(best.get('server', ''))}</h3>
+<p>{_escape(best.get('cores', ''))} c / {_escape(best.get('threads', ''))} t · {_escape(best.get('ram', ''))} · {_escape(best.get('disks', ''))}</p>
+<div class="offer-price"><strong>{best_price}</strong><small>TTC/mois</small></div>
+<p class="offer-meta">Installation : {_escape(_installation_label(best))}<br>Écart référence : {_escape(best_difference)}</p>
+<a class="button secondary" href="/resultats">Voir les offres triées</a>
+</article>"""
+    else:
+        message = (
+            "Les prix ne sont pas encore disponibles."
+            if variants
+            else "Lancez un scan pour découvrir les meilleures affaires."
+        )
+        best_card = f"""<article class="best-offer"><h3>Pas de meilleure affaire à afficher</h3><p>{message}</p></article>"""
+    return f'<div class="home-highlights">{kpis}{best_card}</div>'
+
+
+def _top_nav(active: str = "") -> str:
+    links = [
+        ("/", "accueil", "Accueil"),
+        ("/resultats", "resultats", "Résultats"),
+        ("/planification", "planification", "Planification"),
+        ("/reglages", "reglages", "Réglages"),
+    ]
+    parts = []
+    for href, key, label in links:
+        class_attr = ' class="active"' if active == key else ""
+        parts.append(f'<a href="{href}"{class_attr}>{label}</a>')
+    archive_class = ' class="active"' if active == "archives" else ""
+    parts.append(f'<a href="/archives"{archive_class}>Archives</a>')
+    return f'<nav class="top-nav" aria-label="Navigation">' + "".join(parts) + "</nav>"
+
+
+def _bottom_nav(active: str = "", variant_count: int = 0) -> str:
+    links = [
+        ("/", "accueil", "⌂", "Accueil"),
+        ("/resultats", "resultats", "▦", "Résultats"),
+        ("/planification", "planification", "◷", "Planif."),
+        ("/reglages", "reglages", "⚙", "Réglages"),
+    ]
+    parts = []
+    for href, key, icon, label in links:
+        is_active = active == key
+        class_name = "tab active" if is_active else "tab"
+        aria = ' aria-current="page"' if is_active else ""
+        badge = ""
+        if key == "resultats" and variant_count:
+            badge = f'<span class="tab-count">{variant_count}</span>'
+        parts.append(
+            f'<a href="{href}" class="{class_name}"{aria}><span class="tab-icon">{icon}</span><span>{label}</span>{badge}</a>'
+        )
+    return '<nav class="bottom-nav" aria-label="Navigation mobile">' + "".join(parts) + "</nav>"
+
+
 def credentials_valid(header: str, username: str, password: str) -> bool:
     if not header.startswith("Basic "):
         return False
@@ -112,7 +238,7 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
 <p><strong>ISO</strong> — scan identique au précédent. <a href="/scans/{index}">Voir le détail</a></p>
 </section>"""
 
-    variants = report.get("variants", [])
+    variants = sorted(report.get("variants", []), key=variant_price_sort_key)
     new_keys = set(report.get("new_keys", []))
     parts = [
         f"""<section class="card">
@@ -122,10 +248,11 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
     ]
 
     if variants:
+        mobile_cards = []
         parts.append(
-            """<div class="table-wrap"><table><thead><tr>
+            """<p class="help">Offres triées par prix récurrent TTC croissant.</p><div class="table-wrap desktop-table"><table><thead><tr>
 <th>Serveur</th><th>CPU</th><th>CPU base</th><th>CPU max</th><th>RAM</th><th>Disques</th><th>Ville</th>
-<th>Disponibilité</th><th>Prix TTC</th><th>Écart référence</th><th>Analyse LLM</th><th>Lien</th>
+<th>Disponibilité</th><th>Prix TTC</th><th>Frais installation</th><th>Écart référence</th><th>Analyse LLM</th><th>Lien</th>
 </tr></thead><tbody>"""
         )
         for variant in variants:
@@ -149,12 +276,15 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
 <td data-label="Ville">{_escape(variant.get('location', ''))}</td>
 <td data-label="Disponibilité">{_escape(_availability_label(variant.get('availability', '')))}</td>
 <td data-label="Prix TTC">{_price(price_ttc)}</td>
+<td data-label="Frais installation">{_escape(_installation_label(variant))}</td>
 <td data-label="Écart référence">{difference}</td>
 <td data-label="Analyse LLM">{_escape(variant.get('llm_analysis') or '—')}</td>
 <td data-label="Lien"><a href="{_escape(variant.get('page_url', ''))}" target="_blank" rel="noopener">Ouvrir</a></td>
 </tr>"""
             )
+            mobile_cards.append(_render_variant_card(variant, reference, new_keys))
         parts.append("</tbody></table></div>")
+        parts.append('<div class="mobile-offers">' + "".join(mobile_cards) + "</div>")
     else:
         parts.append("<p>Aucune variante commandable.</p>")
 
@@ -168,11 +298,11 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
     return "".join(parts)
 
 
-def _page(title: str, content: str) -> str:
+def _page(title: str, content: str, active: str = "", variant_count: int = 0) -> str:
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_escape(title)}</title><style>{PAGE_CSS}</style></head>
-<body><main><header class="app-header"><div><p class="eyebrow">scanovhweb</p><h1>{_escape(title)}</h1></div><span class="status-pill">Loopback</span></header><nav class="top-nav" aria-label="Navigation"><a href="/">Accueil</a><a href="/archives">Archives</a></nav>{content}</main></body></html>"""
+<body><main><header class="app-header"><div><p class="eyebrow">scanovhweb</p><h1>{_escape(title)}</h1></div><span class="status-pill">Loopback</span></header>{_top_nav(active)}{content}{_bottom_nav(active, variant_count)}</main></body></html>"""
 
 
 def render_archives(store: StateStore) -> str:
@@ -187,7 +317,8 @@ def render_archives(store: StateStore) -> str:
     content = f"""<p><a href="/">Retour à l’accueil</a></p>
 <div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Variantes</th><th>ISO</th><th>Détail</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>"""
-    return _page("Archives des scans", content)
+    variant_count = len(history[-1].get("variants", [])) if history else 0
+    return _page("Archives des scans", content, active="archives", variant_count=variant_count)
 
 
 def render_scan_detail(store: StateStore, index: int) -> str:
@@ -196,15 +327,18 @@ def render_scan_detail(store: StateStore, index: int) -> str:
         raise IndexError(index)
     content = f"""<p><a href="/">Retour à l’accueil</a> · <a href="/archives">Archives des scans</a></p>
 {_render_report(history[index], store.reference(), index, force_full=True)}"""
-    return _page("Détail du scan", content)
+    variant_count = len(history[index].get("variants", []))
+    return _page("Détail du scan", content, active="resultats", variant_count=variant_count)
 
 
-def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNotifier, llm: LLMClient | None = None) -> str:
+def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNotifier, llm: LLMClient | None = None, active: str = "accueil") -> str:
     reference = store.reference()
     error = store.last_error()
     last_auto_scan = store.last_auto_scan()
     progress = store.scan_progress()
     history = store.scan_history()
+    latest_report = history[-1] if history else store.report()
+    variant_count = len((latest_report or {}).get("variants", []))
     active_filter = store.active_filter()
     custom_filters = store.custom_filters()
     schedule = store.scan_schedule()
@@ -217,6 +351,10 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     else:
         status = "Prêt"
     disabled = "disabled" if manager.scanning else ""
+    home_class = "screen screen-accueil" + (" active" if active == "accueil" else "")
+    results_class = "screen screen-resultats" + (" active" if active == "resultats" else "")
+    schedule_class = "screen screen-planification" + (" active" if active == "planification" else "")
+    settings_class = "screen screen-reglages" + (" active" if active == "reglages" else "")
 
     parts = [
         f"""<!doctype html>
@@ -229,13 +367,14 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 </head>
 <body><main>
 <header class="app-header"><div><p class="eyebrow">Pilotage local</p><h1>scanovhweb</h1><p class="muted">Disponibilités et prix des serveurs OVHcloud, au même endroit.</p></div><span class="status-pill">Loopback</span></header>
-<nav class="top-nav" aria-label="Navigation"><a href="/">Accueil</a><a href="/archives">Archives des scans</a></nav>
+{_top_nav(active)}
 """
     ]
 
     if error:
         parts.append(f'<p class="error">Erreur : {_escape(error)}</p>')
 
+    parts.append(f'<section class="{home_class}">')
     parts.append(
         f"""<section class="card hero">
 <div class="card-header"><div><p class="eyebrow">Surveillance OVH</p><h2>Contrôle des scans</h2><p class="muted">Lance un scan ou consulte les dernières disponibilités.</p></div><span class="status-pill">Local</span></div>
@@ -247,7 +386,9 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_auto_scan else 'jamais')}</p>
 </section>"""
     )
-
+    parts.append(_render_home_highlights(latest_report, reference))
+    parts.append("</section>")
+    parts.append(f'<section class="{schedule_class}">')
     parts.append(
         f"""<section class="card" id="planification">
 <div class="card-header"><div><p class="eyebrow">Automatisation</p><h2>Planification des scans</h2><p class="muted">Définis une plage horaire et un intervalle.</p></div></div>
@@ -275,6 +416,8 @@ Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_au
         )
     llm_status = "activé" if llm and llm.enabled else "désactivé"
 
+    parts.append("</section>")
+    parts.append(f'<section class="{settings_class}">')
     parts.append('<div class="settings-grid">')
     parts.append(
         f"""<section class="card">
@@ -309,6 +452,8 @@ Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_au
 </section>"""
     )
     parts.append('</div>')
+    parts.append("</section>")
+    parts.append(f'<section class="{results_class}">')
 
     parts.append(
         '<div class="card-header"><div><p class="eyebrow">Résultats</p><h2>Historique des scans</h2></div><a href="/archives">Voir toutes les archives</a></div>'
@@ -319,6 +464,7 @@ Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_au
         start = max(0, len(history) - 10)
         for index in range(len(history) - 1, start - 1, -1):
             parts.append(_render_report(history[index], reference, index))
+    parts.append("</section>")
 
     if manager.scanning:
         parts.append(
@@ -340,6 +486,7 @@ setTimeout(checkScanStatus, 2000);
 </script>"""
         )
 
+    parts.append(_bottom_nav(active, variant_count))
     parts.append("</main></body></html>")
     return "".join(parts)
 
@@ -398,12 +545,19 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 self._html(render_scan_detail(self.server.store, index))
             except (ValueError, IndexError):
                 self.send_error(404)
-        elif path == "/":
+        elif path in {"/", "/resultats", "/planification", "/reglages"}:
+            active = {
+                "/": "accueil",
+                "/resultats": "resultats",
+                "/planification": "planification",
+                "/reglages": "reglages",
+            }[path]
             content = render_dashboard(
                 self.server.store,
                 self.server.manager,
                 self.server.notifier,
                 self.server.llm,
+                active=active,
             )
             self._html(content)
         else:
@@ -476,8 +630,15 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def _redirect(self):
+        path = self.path.split("?", 1)[0]
+        location = {
+            "/schedule": "/planification",
+            "/reference": "/reglages",
+            "/filters/select": "/reglages",
+            "/filters/generate": "/reglages",
+        }.get(path, "/")
         self.send_response(303)
-        self.send_header("Location", "/")
+        self.send_header("Location", location)
         self.end_headers()
 
     def _html(self, content: str):

@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 
 from .catalog import parse_catalog
 from .disks import disk_types_from_fqn, disk_types_from_text, disk_types_match
-from .models import Filters, OfferVariant
+from .models import Filters, OfferVariant, variant_price_sort_key
 from .pricing import PricingCatalog
 
 LOCATIONS = {
@@ -201,10 +201,14 @@ class OVHClient:
                     ram, disks = parse_configuration(fqn)
                     ram_gb = ram_gb_from_fqn(fqn)
                     configuration_prices = prices
+                    configuration_installation = None
                     if pricing_catalog is not None:
                         computed_prices = pricing_catalog.price_for_fqn(fqn)
                         if computed_prices is not None:
                             configuration_prices = computed_prices
+                        computed_installation = pricing_catalog.installation_for_fqn(fqn)
+                        if computed_installation is not None:
+                            configuration_installation = computed_installation
                     disk_types = disk_types_from_fqn(fqn) | disk_types_from_text(disks)
                     if not self._variant_matches_filters(
                         offer, configuration_prices, filters, ram_gb, disk_types
@@ -260,16 +264,18 @@ class OVHClient:
                                 price_ttc=configuration_prices.get("ttc"),
                                 page_url=offer.page_url,
                                 cpu_frequency=offer.cpu_frequency,
+                                installation_ht=(
+                                    configuration_installation.get("ht")
+                                    if configuration_installation
+                                    else None
+                                ),
+                                installation_ttc=(
+                                    configuration_installation.get("ttc")
+                                    if configuration_installation
+                                    else None
+                                ),
                             )
                         )
 
-        variants.sort(
-            key=lambda variant: (
-                variant.server,
-                variant.ram,
-                variant.disks,
-                variant.location,
-                variant.price_ttc or 0,
-            )
-        )
+        variants.sort(key=variant_price_sort_key)
         return variants, warnings

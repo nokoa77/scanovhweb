@@ -116,6 +116,8 @@ class ScanManager:
                     value("availability"),
                     value("price_ht"),
                     value("price_ttc"),
+                    value("installation_ht"),
+                    value("installation_ttc"),
                     value("location"),
                     value("ram"),
                     value("disks"),
@@ -145,6 +147,8 @@ class ScanManager:
                 "disks": variant.disks,
                 "price_ht": variant.price_ht,
                 "price_ttc": variant.price_ttc,
+                "installation_ht": variant.installation_ht,
+                "installation_ttc": variant.installation_ttc,
             },
             "preferences": "ram_disk_cpu_price",
         }

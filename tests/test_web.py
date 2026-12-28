@@ -31,6 +31,8 @@ def make_variant() -> dict:
         "availability": "1H-low",
         "price_ht": 64.99,
         "price_ttc": 77.99,
+        "installation_ht": 64.99,
+        "installation_ttc": 77.99,
         "page_url": "https://eco.ovhcloud.com/fr/rise/rise-2/",
         "llm_analysis": "Ce serveur est intéressant.",
     }
@@ -80,6 +82,55 @@ class WebTests(unittest.TestCase):
             self.assertIn("Vérification de RISE-2", dashboard)
             self.assertIn("/api/status", dashboard)
             self.assertIn("progressElement.textContent", dashboard)
+
+    def test_mobile_navigation_cards_installation_and_price_order(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            cheap = make_variant()
+            cheap.update(
+                key="cheap",
+                server="Peu cher",
+                price_ht=40.0,
+                price_ttc=48.0,
+                installation_ht=10.0,
+                installation_ttc=12.0,
+            )
+            expensive = make_variant()
+            expensive.update(
+                key="expensive", server="Cher", price_ht=160.0, price_ttc=200.0
+            )
+            store.save_scan(
+                {
+                    "scanned_at": "now",
+                    "variants": [expensive, cheap],
+                    "warnings": [],
+                    "new_keys": [],
+                },
+                {"cheap", "expensive"},
+            )
+            notifier = EmailNotifier({})
+            manager = ScanManager(store, client=None, notifier=notifier)
+
+            home = render_dashboard(store, manager, notifier)
+            results = render_dashboard(store, manager, notifier, active="resultats")
+            results_content = results.split(
+                'class="screen screen-resultats active"', 1
+            )[1]
+
+            self.assertIn('class="bottom-nav"', home)
+            self.assertIn('href="/resultats"', home)
+            self.assertIn('href="/planification"', home)
+            self.assertIn('href="/reglages"', home)
+            self.assertIn("Meilleure affaire", home)
+            self.assertIn("Peu cher", home)
+            self.assertIn('class="tab-count">2</span>', home)
+            self.assertLess(
+                results_content.index("Peu cher"), results_content.index("Cher")
+            )
+            self.assertIn('class="mobile-offers"', results_content)
+            self.assertIn('<details class="offer-details">', results_content)
+            self.assertIn("Frais installation", results_content)
+            self.assertIn("64,99 € HT · 77,99 € TTC", results_content)
 
     def test_dashboard_has_schedule_form_and_mobile_styles(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -2,7 +2,7 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from scanovhweb.models import Filters
+from scanovhweb.models import Filters, variant_price_sort_key
 from scanovhweb.ovh import OVHClient, is_orderable, parse_configuration
 
 CATALOG_URL = "https://eco.ovhcloud.com/fr/"
@@ -58,22 +58,39 @@ class OVHTests(unittest.TestCase):
                         "tax": tax,
                     }
 
+                def installation(price: int, tax: int) -> dict:
+                    return {
+                        "mode": "default",
+                        "phase": 0,
+                        "capacities": ["installation"],
+                        "interval": 0,
+                        "intervalUnit": "none",
+                        "price": price,
+                        "tax": tax,
+                    }
+
                 return json.dumps(
                     {
                         "plans": [
                             {
                                 "planCode": "24rise02-v2",
-                                "pricings": [pricing(6499000000, 1299800000)],
+                                "pricings": [
+                                    pricing(6499000000, 1299800000),
+                                    installation(6499000000, 1299800000),
+                                ],
                             }
                         ],
                         "addons": [
                             {
                                 "planCode": "ram-32g-ecc-3200-24rise02-v2",
-                                "pricings": [pricing(0, 0)],
+                                "pricings": [pricing(0, 0), installation(0, 0)],
                             },
                             {
                                 "planCode": "softraid-2x512nvme-24rise02-v2",
-                                "pricings": [pricing(1000000000, 200000000)],
+                                "pricings": [
+                                    pricing(1000000000, 200000000),
+                                    installation(1000000000, 200000000),
+                                ],
                             },
                         ],
                     }
@@ -120,6 +137,8 @@ class OVHTests(unittest.TestCase):
         self.assertEqual(variant.location, "Gravelines")
         self.assertEqual(variant.price_ht, 74.99)
         self.assertEqual(variant.price_ttc, 89.99)
+        self.assertEqual(variant.installation_ht, 74.99)
+        self.assertEqual(variant.installation_ttc, 89.99)
         self.assertEqual(variant.availability, "1H-low")
 
         expensive_only, _ = client.scan(
@@ -127,6 +146,19 @@ class OVHTests(unittest.TestCase):
         )
         self.assertEqual(expensive_only, [])
 
+    def test_variants_are_sorted_by_recurring_price(self):
+        variants = [
+            {"server": "cher", "price_ttc": 100.0},
+            {"server": "pas-de-prix", "price_ttc": None},
+            {"server": "peu-cher", "price_ttc": 20.0},
+        ]
+
+        ordered = sorted(variants, key=variant_price_sort_key)
+
+        self.assertEqual(
+            [variant["server"] for variant in ordered],
+            ["peu-cher", "cher", "pas-de-prix"],
+        )
 
     def test_under_60_filter_uses_total_variant_price(self):
         offer = SimpleNamespace(cores=4, threads=8)
@@ -142,7 +174,6 @@ class OVHTests(unittest.TestCase):
                 offer, {"ht": 60.0, "ttc": 72.0}, filters
             )
         )
-
 
     def test_disk_filter_is_applied_to_variants(self):
         offer = SimpleNamespace(cores=8, threads=16)

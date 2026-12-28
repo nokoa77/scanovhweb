@@ -146,9 +146,29 @@ class OfferVariant:
     page_url: str
     cpu_frequency: str = ""
     llm_analysis: str | None = None
+    installation_ht: float | None = None
+    installation_ttc: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def variant_price_sort_key(variant) -> tuple:
+    if isinstance(variant, dict):
+        value = variant.get
+    else:
+        def value(key):
+            return getattr(variant, key, None)
+
+    price = value("price_ttc")
+    return (
+        price is None,
+        price if price is not None else 0,
+        value("server") or "",
+        value("ram") or "",
+        value("disks") or "",
+        value("location") or "",
+    )
 
 
 @dataclass

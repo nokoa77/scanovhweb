@@ -65,6 +65,10 @@ class EmailNotifier:
                 f"{variant.location} | {variant.availability}"
             )
             lines.append(f"  Prix TTC : {self._price(variant.price_ttc)}")
+            lines.append(
+                "  Frais d'installation TTC : "
+                f"{self._price(variant.installation_ttc)}"
+            )
             lines.append(f"  {variant.page_url}")
             lines.append("")
         message.set_content("\n".join(lines))

@@ -7,7 +7,9 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 - Configuration d’un serveur de référence avec prix TTC et caractéristiques, sauvegardée dans `data/state.json`.
 - Filtres : **France + 8c/16t** par défaut, **tous les serveurs France**, et jusqu’à 5 filtres personnalisés générés par LLM, avec critères SSD/NVMe/SATA à inclure ou exclure.
 - Scan manuel et scans automatiques planifiables depuis l’accueil, avec une plage horaire, un intervalle et une minute configurables. Par défaut : **9h, 12h, 15h et 18h**.
-- Interface responsive avec navigation claire, cartes de configuration distinctes et tableaux adaptés aux smartphones.
+- Interface responsive avec navigation par onglets (`Accueil`, `Résultats`, `Planif.`, `Réglages`), fiches d’offres dépliables sur mobile et accueil avec chiffres clés/meilleure affaire.
+- Frais d’installation HT/TTC calculés pour chaque variante et affichés dans les résultats et les notifications.
+- Offres triées par prix récurrent TTC croissant, avec les prix inconnus en dernier.
 - Historique de tous les scans, persisté dans `data/state.json` ; l’accueil n’affiche que les 10 derniers scans et les anciens sont dans `/archives`.
 - Mention **ISO** pour un scan identique au précédent, avec lien vers le détail complet.
 - Dates des scans converties dans le fuseau configuré et affichées sans les secondes.
@@ -78,6 +80,7 @@ Les filtres de disques sont générés avec des champs structurés et sont aussi
 - `/api/servers` : variantes du dernier scan.
 - `/api/report` : rapport complet du dernier scan.
 - `/api/history` : historique de tous les scans.
+- `/resultats`, `/planification` et `/reglages` : écrans dédiés accessibles depuis la navigation.
 - `/archives` : page des archives des scans.
 - `/scans/<index>` : détail d’un scan.
 
