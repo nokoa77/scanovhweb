@@ -52,6 +52,7 @@ class WebAuthTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'type="password"', body)
         self.assertIn(b'action="/login"', body)
+        self.assertIn(b"ko-fi.com/nokoa77", body)
 
         status, headers, _ = self.request("GET", "/")
         self.assertEqual(status, 302)

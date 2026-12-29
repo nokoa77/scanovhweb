@@ -42,6 +42,9 @@ PAGE_CSS += """
 PAGE_CSS += """
 .login-main{max-width:520px;margin:10vh auto;padding:1rem}.login-card{margin:0}.login-card input{font-size:1rem}.filter-list{list-style:none;padding:0;margin:.75rem 0}.filter-list li{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:.55rem 0;border-bottom:1px solid var(--line)}.filter-list li:last-child{border-bottom:0}.filter-list form{margin:0;flex:none}.filter-list button{margin:0;padding:.4rem .65rem}fieldset{border:1px solid var(--line);border-radius:.75rem;padding:.85rem;margin:0 0 1rem}legend{font-weight:700;padding:0 .35rem}.nav-icon{margin-right:.35rem}.top-nav a.nav-logout{color:var(--danger);border-color:#e5b1a8}.top-nav a.nav-logout:hover{background:#fff1f0}.bottom-nav a.nav-logout{color:#ff8a80}@media(max-width:700px){.bottom-nav{overflow-x:auto}.bottom-nav a{min-width:4.5rem}}
 """
+PAGE_CSS += """
+.app-footer{margin-top:1.5rem;padding:1rem 0;text-align:center;color:var(--muted);font-size:.9rem}.app-footer p{margin:0}.app-footer a{font-weight:700}
+"""
 
 
 def _escape(value) -> str:
@@ -430,11 +433,19 @@ def _render_report(report: dict, reference: ReferenceConfig, index: int, force_f
     return "".join(parts)
 
 
+def _kofi_footer() -> str:
+    return (
+        '<footer class="app-footer"><p>Tu aimes scanovhweb ? '
+        '<a href="https://ko-fi.com/nokoa77" target="_blank" rel="noopener">'
+        'Offre-moi un café sur Ko-fi ☕</a> pour m’encourager à continuer !</p></footer>'
+    )
+
+
 def _page(title: str, content: str, active: str = "", variant_count: int = 0) -> str:
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_escape(title)}</title><style>{PAGE_CSS}</style></head>
-<body><main><header class="app-header"><div><p class="eyebrow">Pilotage local</p><h1>scanovhweb</h1><p class="muted">Disponibilités et prix des serveurs OVHcloud, au même endroit.</p></div><span class="status-pill">Loopback</span></header>{_top_nav(active)}<h2>{_escape(title)}</h2>{content}{_bottom_nav(active, variant_count)}</main></body></html>"""
+<body><main><header class="app-header"><div><p class="eyebrow">Pilotage local</p><h1>scanovhweb</h1><p class="muted">Disponibilités et prix des serveurs OVHcloud, au même endroit.</p></div><span class="status-pill">Loopback</span></header>{_top_nav(active)}<h2>{_escape(title)}</h2>{content}{_bottom_nav(active, variant_count)}{_kofi_footer()}</main></body></html>"""
 
 
 def render_login(error: str = "") -> str:
@@ -448,7 +459,7 @@ def render_login(error: str = "") -> str:
 <label for="password">Mot de passe</label>
 <input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
 <button type="submit">Se connecter</button>
-</form></section></main></body></html>"""
+</form></section>{_kofi_footer()}</main></body></html>"""
 
 
 def render_archives(store: StateStore) -> str:
@@ -716,6 +727,7 @@ setTimeout(checkScanStatus, 2000);
         )
 
     parts.append(_bottom_nav(active, variant_count))
+    parts.append(_kofi_footer())
     parts.append("</main></body></html>")
     return "".join(parts)
 

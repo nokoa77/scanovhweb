@@ -102,6 +102,8 @@ class FeedbackWebTests(unittest.TestCase):
             self.assertIn('href="/archives"', dashboard)
             self.assertIn("nav-logout", dashboard)
             self.assertIn("#ff8a80", dashboard)
+            self.assertIn("https://ko-fi.com/nokoa77", dashboard)
+            self.assertIn("Offre-moi un café", dashboard)
 
     def test_home_displays_active_filter(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -126,6 +128,7 @@ class FeedbackWebTests(unittest.TestCase):
 
             self.assertIn("Pilotage local", archives)
             self.assertIn("<h1>scanovhweb</h1>", archives)
+            self.assertIn("https://ko-fi.com/nokoa77", archives)
             self.assertIn(
                 "Disponibilités et prix des serveurs OVHcloud, au même endroit.",
                 archives,

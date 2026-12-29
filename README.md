@@ -125,6 +125,10 @@ echo "$GITHUB_TOKEN" | docker login ghcr.io -u nokoa77 --password-stdin
 docker push ghcr.io/nokoa77/scanovhweb:latest
 ```
 
+## Soutien
+
+Si scanovhweb te facilite la vie, tu peux m'offrir un café sur [Ko-fi](https://ko-fi.com/nokoa77) pour m’encourager à continuer !
+
 ## Tests
 
 ```bash
