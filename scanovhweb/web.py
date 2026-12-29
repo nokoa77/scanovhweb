@@ -3,8 +3,12 @@ import binascii
 import html
 import hmac
 import json
+import secrets
+import time
 from datetime import datetime
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 from urllib.parse import parse_qs
 
 from .llm import LLMClient
@@ -23,6 +27,9 @@ PAGE_CSS += """
 .screen{display:none}.screen.active{display:block}.bottom-nav{display:none}.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin:1rem 0}.kpi{background:var(--card);border:1px solid var(--line);border-radius:.9rem;padding:1rem;text-align:center}.kpi strong{display:block;font-size:clamp(1.1rem,3vw,1.65rem);color:var(--primary)}.kpi span{display:block;color:var(--muted);font-size:.8rem;margin-top:.2rem}.best-offer{background:var(--accent-soft);border:1px solid #b7e7dc;border-radius:1rem;padding:1.1rem;margin:1rem 0}.best-offer h3{margin:.2rem 0}.best-offer .offer-price{color:var(--ink)}.home-highlights .button{margin-top:.5rem}.offer-card{background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1rem;box-shadow:0 3px 12px #17233c08}.offer-card.new{border-color:#e7c66a}.offer-card-top{display:flex;justify-content:space-between;gap:.75rem;align-items:flex-start}.offer-card h3{margin:0;font-size:1.05rem}.offer-card p{margin:.25rem 0}.offer-price{text-align:right;flex:none}.offer-price strong{display:block;font-size:1.25rem;color:var(--primary)}.offer-price small{display:block}.offer-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin:.75rem 0}.offer-chips span{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.25rem .5rem;font-size:.78rem}.offer-meta{font-size:.85rem;color:var(--muted)}.offer-meta strong{color:var(--ink)}.offer-details{margin-top:.65rem}.offer-details summary{cursor:pointer;color:var(--primary);font-weight:700}.offer-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.5rem;margin:.8rem 0}.offer-detail-grid p{background:var(--soft);border-radius:.55rem;padding:.55rem;margin:0}.offer-detail-grid span{display:block;color:var(--muted);font-size:.75rem}.offer-detail-grid strong{display:block;font-size:.88rem}.llm-note{background:#eef0ff;border-radius:.65rem;padding:.7rem;font-size:.88rem}.mobile-offers{display:none}.desktop-table{display:block}.badge.good{background:var(--accent-soft);color:#087b6c}.badge.bad{background:#fff1f0;color:var(--danger)}.tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.1rem;height:1.1rem;padding:0 .25rem;border-radius:999px;background:var(--danger);color:white;font-size:.68rem}.bottom-nav a.active{color:var(--primary)}.top-nav a.active{border-color:var(--primary);color:var(--primary)}
 @media(max-width:700px){main{padding-bottom:6rem}.top-nav{display:none}.bottom-nav{display:flex;position:fixed;z-index:50;left:0;right:0;bottom:0;background:#12151d;border-top:1px solid #2a3042;padding:.55rem .35rem calc(.55rem + env(safe-area-inset-bottom));box-shadow:0 -5px 20px #17233c20}.bottom-nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:.15rem;color:#aab2c5;font-size:.72rem;font-weight:700;text-decoration:none;position:relative;padding:.2rem}.bottom-nav a .tab-icon{font-size:1.1rem;line-height:1}.bottom-nav a.active{color:#aab7ff}.bottom-nav .tab-count{position:absolute;top:-.35rem;right:18%}.desktop-table{display:none}.mobile-offers{display:grid;gap:.75rem}.kpis{gap:.45rem}.kpi{padding:.75rem .35rem}.kpi strong{font-size:1.05rem}.offer-card-top{display:block}.offer-price{text-align:left;margin-top:.55rem}.offer-price strong{display:inline;font-size:1.35rem}.offer-price small{display:inline;margin-left:.3rem}.offer-detail-grid{grid-template-columns:1fr}.app-header .status-pill{white-space:normal}}
 """
+PAGE_CSS += """
+.login-main{max-width:520px;margin:10vh auto;padding:1rem}.login-card{margin:0}.login-card input{font-size:1rem}.filter-list{list-style:none;padding:0;margin:.75rem 0}.filter-list li{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:.55rem 0;border-bottom:1px solid var(--line)}.filter-list li:last-child{border-bottom:0}.filter-list form{margin:0;flex:none}.filter-list button{margin:0;padding:.4rem .65rem}fieldset{border:1px solid var(--line);border-radius:.75rem;padding:.85rem;margin:0 0 1rem}legend{font-weight:700;padding:0 .35rem}
+"""
 
 
 def _escape(value) -> str:
@@ -33,6 +40,22 @@ def _price(value: float | None) -> str:
     if value is None:
         return "—"
     return f"{value:.2f} €".replace(".", ",")
+
+
+def _best_price(variants: list[dict]) -> float | None:
+    prices = [
+        variant.get("price_ttc")
+        for variant in variants
+        if variant.get("price_ttc") is not None
+    ]
+    return min(prices) if prices else None
+
+
+def _latest_full_scan_index(history: list[dict]) -> int | None:
+    for index in range(len(history) - 1, -1, -1):
+        if not history[index].get("identical"):
+            return index
+    return None
 
 
 def _cpu_speeds(value: str) -> tuple[str, str]:
@@ -84,18 +107,40 @@ def _selected(condition: bool) -> str:
     return "selected" if condition else ""
 
 
-def _schedule_description(schedule: ScanSchedule) -> str:
-    if not schedule.enabled:
-        return "Scans automatiques désactivés"
+def _format_schedule(start_hour: int, end_hour: int, interval_hours: int, minute: int) -> str:
     frequency = (
         "Toutes les heures"
-        if schedule.interval_hours == 1
-        else f"Toutes les {schedule.interval_hours} heures"
+        if interval_hours == 1
+        else f"Toutes les {interval_hours} heures"
     )
     return (
-        f"{frequency}, de {schedule.start_hour:02d}h à {schedule.end_hour:02d}h, "
-        f"à {schedule.minute:02d} min"
+        f"{frequency}, de {start_hour:02d}h à {end_hour:02d}h, "
+        f"à {minute:02d} min"
     )
+
+
+def _schedule_description(schedule: ScanSchedule) -> str:
+    parts = []
+    if schedule.enabled:
+        parts.append(
+            _format_schedule(
+                schedule.start_hour,
+                schedule.end_hour,
+                schedule.interval_hours,
+                schedule.minute,
+            )
+        )
+    if schedule.second_enabled:
+        parts.append(
+            "2e passage : "
+            + _format_schedule(
+                schedule.second_start_hour,
+                schedule.second_end_hour,
+                schedule.second_interval_hours,
+                schedule.second_minute,
+            )
+        )
+    return " | ".join(parts) if parts else "Scans automatiques désactivés"
 
 
 def _installation_label(variant: dict) -> str:
@@ -147,7 +192,11 @@ def _render_variant_card(
 </details></article>"""
 
 
-def _render_home_highlights(report: dict | None, reference: ReferenceConfig) -> str:
+def _render_home_highlights(
+    report: dict | None,
+    reference: ReferenceConfig,
+    latest_full_index: int | None = None,
+) -> str:
     variants = sorted(
         (report or {}).get("variants", []), key=variant_price_sort_key
     )
@@ -165,11 +214,13 @@ def _render_home_highlights(report: dict | None, reference: ReferenceConfig) -> 
 <div class="kpi"><strong>{_escape(best_difference)}</strong><span>écart vs référence</span></div>
 </div>"""
     if best:
+        best_url = _escape(best.get('page_url', ''))
         best_card = f"""<article class="best-offer">
-<p class="eyebrow">Meilleure affaire</p><h3>{_escape(best.get('server', ''))}</h3>
+<p class="eyebrow">Meilleure affaire</p><h3><a href="{best_url}" target="_blank" rel="noopener">{_escape(best.get('server', ''))}</a></h3>
 <p>{_escape(best.get('cores', ''))} c / {_escape(best.get('threads', ''))} t · {_escape(best.get('ram', ''))} · {_escape(best.get('disks', ''))}</p>
 <div class="offer-price"><strong>{best_price}</strong><small>TTC/mois</small></div>
 <p class="offer-meta">Installation : {_escape(_installation_label(best))}<br>Écart référence : {_escape(best_difference)}</p>
+<a class="button" href="{best_url}" target="_blank" rel="noopener">Ouvrir la meilleure offre chez OVH</a>
 <a class="button secondary" href="/resultats">Voir les offres triées</a>
 </article>"""
     else:
@@ -179,7 +230,12 @@ def _render_home_highlights(report: dict | None, reference: ReferenceConfig) -> 
             else "Lancez un scan pour découvrir les meilleures affaires."
         )
         best_card = f"""<article class="best-offer"><h3>Pas de meilleure affaire à afficher</h3><p>{message}</p></article>"""
-    return f'<div class="home-highlights">{kpis}{best_card}</div>'
+    full_results_link = ""
+    if report and report.get("identical") and latest_full_index is not None:
+        full_results_link = (
+            f'<p><a href="/scans/{latest_full_index}">Voir les derniers résultats complets</a></p>'
+        )
+    return f'<div class="home-highlights">{kpis}{best_card}{full_results_link}</div>'
 
 
 def _top_nav(active: str = "") -> str:
@@ -195,6 +251,7 @@ def _top_nav(active: str = "") -> str:
         parts.append(f'<a href="{href}"{class_attr}>{label}</a>')
     archive_class = ' class="active"' if active == "archives" else ""
     parts.append(f'<a href="/archives"{archive_class}>Archives</a>')
+    parts.append('<a href="/logout">Déconnexion</a>')
     return f'<nav class="top-nav" aria-label="Navigation">' + "".join(parts) + "</nav>"
 
 
@@ -204,6 +261,7 @@ def _bottom_nav(active: str = "", variant_count: int = 0) -> str:
         ("/resultats", "resultats", "▦", "Résultats"),
         ("/planification", "planification", "◷", "Planif."),
         ("/reglages", "reglages", "⚙", "Réglages"),
+        ("/logout", "logout", "↪", "Sortie"),
     ]
     parts = []
     for href, key, icon, label in links:
@@ -234,8 +292,9 @@ def credentials_valid(header: str, username: str, password: str) -> bool:
 
 def _render_report(report: dict, reference: ReferenceConfig, index: int, force_full: bool = False) -> str:
     if report.get("identical") and not force_full:
+        variants = report.get("variants", [])
         return f"""<section class="card iso">
-<p><strong>ISO</strong> — scan identique au précédent. <a href="/scans/{index}">Voir le détail</a></p>
+<p><strong>ISO</strong> — {len(variants)} réponse(s) · meilleure offre : {_price(_best_price(variants))} TTC/mois. <a href="/scans/{index}">Voir le détail</a></p>
 </section>"""
 
     variants = sorted(report.get("variants", []), key=variant_price_sort_key)
@@ -305,17 +364,34 @@ def _page(title: str, content: str, active: str = "", variant_count: int = 0) ->
 <body><main><header class="app-header"><div><p class="eyebrow">scanovhweb</p><h1>{_escape(title)}</h1></div><span class="status-pill">Loopback</span></header>{_top_nav(active)}{content}{_bottom_nav(active, variant_count)}</main></body></html>"""
 
 
+def render_login(error: str = "") -> str:
+    error_html = f'<p class="error">{_escape(error)}</p>' if error else ""
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion — scanovhweb</title><style>{PAGE_CSS}</style></head>
+<body><main class="login-main"><section class="card login-card"><p class="eyebrow">scanovhweb</p><h1>Connexion</h1>
+<p class="muted">Saisissez le mot de passe de l’application locale.</p>{error_html}
+<form method="post" action="/login">
+<label for="password">Mot de passe</label>
+<input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
+<button type="submit">Se connecter</button>
+</form></section></main></body></html>"""
+
+
 def render_archives(store: StateStore) -> str:
     history = store.scan_history()
     rows = []
-    for index, report in enumerate(history):
+    for display_index, (index, report) in enumerate(
+        reversed(list(enumerate(history))), start=1
+    ):
         rows.append(
-            f"""<tr><td data-label="#">{index}</td><td data-label="Date">{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
+            f"""<tr><td data-label="#">{display_index}</td><td data-label="Date">{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
 <td data-label="Type">{_source(report)}</td><td data-label="Variantes">{len(report.get('variants', []))}</td>
+<td data-label="Meilleure offre">{_price(_best_price(report.get('variants', [])))}</td>
 <td data-label="ISO">{'ISO' if report.get('identical') else ''}</td><td data-label="Détail"><a href="/scans/{index}">Détail</a></td></tr>"""
         )
     content = f"""<p><a href="/">Retour à l’accueil</a></p>
-<div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Variantes</th><th>ISO</th><th>Détail</th></tr></thead>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Variantes</th><th>Meilleure offre</th><th>ISO</th><th>Détail</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>"""
     variant_count = len(history[-1].get("variants", [])) if history else 0
     return _page("Archives des scans", content, active="archives", variant_count=variant_count)
@@ -335,6 +411,7 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     reference = store.reference()
     error = store.last_error()
     last_auto_scan = store.last_auto_scan()
+    last_auto_scan_second = store.last_auto_scan_second()
     progress = store.scan_progress()
     history = store.scan_history()
     latest_report = history[-1] if history else store.report()
@@ -345,6 +422,8 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     timezone = get_timezone()
     schedule_text = _schedule_description(schedule)
     schedule_checked = "checked" if schedule.enabled else ""
+    second_schedule_checked = "checked" if schedule.second_enabled else ""
+    latest_full_index = _latest_full_scan_index(history)
 
     if manager.scanning:
         status = f"Scan en cours… {_escape(progress or '')}"
@@ -383,37 +462,64 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
 <p id="scan-progress" aria-live="polite">{status}</p>
 <p class="muted">Notifications email : {'activées' if notifier.enabled else 'désactivées'}.
 {'SMTP incomplet.' if notifier.enabled and not notifier.configured else ''}<br>
-Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_auto_scan else 'jamais')}</p>
+Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_auto_scan else 'jamais')}<br>
+Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_scan_second else 'jamais')}</p>
 </section>"""
     )
-    parts.append(_render_home_highlights(latest_report, reference))
+    parts.append(_render_home_highlights(latest_report, reference, latest_full_index))
     parts.append("</section>")
     parts.append(f'<section class="{schedule_class}">')
     parts.append(
         f"""<section class="card" id="planification">
 <div class="card-header"><div><p class="eyebrow">Automatisation</p><h2>Planification des scans</h2><p class="muted">Définis une plage horaire et un intervalle.</p></div></div>
 <form method="post" action="/schedule">
-<label class="check"><input type="checkbox" name="enabled" {schedule_checked}> Activer les scans automatiques</label>
+<fieldset><legend>Premier passage</legend>
+<label class="check"><input type="checkbox" name="enabled" {schedule_checked}> Activer ce passage</label>
 <div class="grid">
 <label>Heure de début <input type="number" name="start_hour" min="0" max="23" value="{schedule.start_hour}" required></label>
 <label>Heure de fin <input type="number" name="end_hour" min="0" max="23" value="{schedule.end_hour}" required></label>
 <label>Toutes les (heures) <input type="number" name="interval_hours" min="1" max="24" value="{schedule.interval_hours}" required></label>
 <label>Minute <input type="number" name="minute" min="0" max="59" value="{schedule.minute}" required></label>
 </div>
-<p class="help">Exemple : début 0h, fin 23h, intervalle 1 h et minute 32 pour des scans à 00:32, 01:32, etc.</p>
+</fieldset>
+<fieldset><legend>Second passage (optionnel)</legend>
+<label class="check"><input type="checkbox" name="second_enabled" {second_schedule_checked}> Activer un second créneau indépendant</label>
+<div class="grid">
+<label>Heure de début <input type="number" name="second_start_hour" min="0" max="23" value="{schedule.second_start_hour}" required></label>
+<label>Heure de fin <input type="number" name="second_end_hour" min="0" max="23" value="{schedule.second_end_hour}" required></label>
+<label>Toutes les (heures) <input type="number" name="second_interval_hours" min="1" max="24" value="{schedule.second_interval_hours}" required></label>
+<label>Minute <input type="number" name="second_minute" min="0" max="59" value="{schedule.second_minute}" required></label>
+</div>
+</fieldset>
+<p class="help">Les deux passages fonctionnent indépendamment et se complètent. Exemple : début 0h, fin 23h, intervalle 1 h et minute 32 pour des scans à 00:32, 01:32, etc.</p>
 <button type="submit">Enregistrer la planification</button>
 </form>
 </section>"""
     )
 
-    options = [
-        f'<option value="france_8_16" {_selected(active_filter.id == "france_8_16")}>France + 8c/16t</option>',
-        f'<option value="france_all" {_selected(active_filter.id == "france_all")}>Tous les serveurs France</option>',
+    default_filters = [
+        ("france_8_16", "défaut1", "France + 8c/16t"),
+        ("france_all", "défaut2", "Tous les serveurs France"),
     ]
-    for custom_filter in custom_filters:
+    options = [
+        f'<option value="{filter_id}" {_selected(active_filter.id == filter_id)}>{label} — {_escape(name)}</option>'
+        for filter_id, label, name in default_filters
+    ]
+    filter_labels = {filter_id: f"{label} — {name}" for filter_id, label, name in default_filters}
+    for custom_index, custom_filter in enumerate(custom_filters, start=1):
+        label = f"perso{custom_index}"
+        filter_labels[custom_filter.id] = f"{label} — {custom_filter.name}"
         options.append(
-            f'<option value="{_escape(custom_filter.id)}" {_selected(active_filter.id == custom_filter.id)}>{_escape(custom_filter.name)}</option>'
+            f'<option value="{_escape(custom_filter.id)}" {_selected(active_filter.id == custom_filter.id)}>{label} — {_escape(custom_filter.name)}</option>'
         )
+    active_filter_label = filter_labels.get(active_filter.id, active_filter.name)
+    custom_filter_items = "".join(
+        f'<li><span>perso{index} — {_escape(custom_filter.name)}</span>'
+        f'<form method="post" action="/filters/delete">'
+        f'<input type="hidden" name="filter_id" value="{_escape(custom_filter.id)}">'
+        '<button type="submit" class="secondary">Supprimer</button></form></li>'
+        for index, custom_filter in enumerate(custom_filters, start=1)
+    )
     llm_status = "activé" if llm and llm.enabled else "désactivé"
 
     parts.append("</section>")
@@ -431,7 +537,9 @@ Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_au
 <label>Fréquence CPU <input name="cpu_frequency" value="{_escape(reference.cpu_frequency)}" required></label>
 <label>Modèle CPU <input name="cpu_model" value="{_escape(reference.cpu_model)}" required></label>
 <label>Prix TTC (€) <input name="price_ttc" value="{reference.price_ttc}" required></label>
+<label>Budget max (% d’écart à la référence) <input type="number" name="budget_max_percent" min="0" step="0.1" value="{reference.budget_max_percent:g}" required></label>
 </div>
+<p class="help">Valeur par défaut : +75 %. Les variantes au-delà de ce plafond reçoivent une analyse par template, sans appel LLM.</p>
 <button type="submit">Enregistrer la référence</button>
 </form>
 </section>"""
@@ -439,11 +547,14 @@ Dernier scan automatique : {_escape(_format_scan_date(last_auto_scan) if last_au
     parts.append(
         f"""<section class="card">
 <p class="eyebrow">Configuration</p><h2>Filtres</h2>
-<p>Filtre actif : <strong>{_escape(active_filter.name)}</strong></p>
+<p>Filtre actif : <strong>{_escape(active_filter_label)}</strong></p>
 <form method="post" action="/filters/select">
 <label>Sélectionner un filtre <select name="filter_id">{''.join(options)}</select></label>
 <button type="submit">Appliquer le filtre</button>
 </form>
+<details class="offer-details"><summary>Filtres personnalisés ({len(custom_filters)}/5)</summary>
+{('<ul class="filter-list">' + custom_filter_items + '</ul>') if custom_filters else '<p class="help">Aucun filtre personnalisé.</p>'}
+</details>
 <form method="post" action="/filters/generate">
 <label>Description du filtre <input name="description" placeholder="ex : sélectionne les serveurs en Allemagne" required></label>
 <button type="submit">Générer avec le LLM</button>
@@ -492,21 +603,101 @@ setTimeout(checkScanStatus, 2000);
 
 
 class ScanRequestHandler(BaseHTTPRequestHandler):
+    session_cookie = "scanovhweb_session"
+
+    def _session_token(self) -> str | None:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return None
+        cookie = SimpleCookie()
+        try:
+            cookie.load(raw_cookie)
+        except CookieError:
+            return None
+        morsel = cookie.get(self.session_cookie)
+        return morsel.value if morsel else None
+
+    def _has_valid_session(self) -> bool:
+        token = self._session_token()
+        if not token:
+            return False
+        with self.server.session_lock:
+            expires_at = self.server.sessions.get(token)
+            if expires_at is None:
+                return False
+            if expires_at <= time.time():
+                self.server.sessions.pop(token, None)
+                return False
+        return True
+
     def _require_auth(self) -> bool:
         if credentials_valid(
             self.headers.get("Authorization", ""),
             self.server.username,
             self.server.password,
-        ):
+        ) or self._has_valid_session():
             return True
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="scanovhweb"')
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/api/"):
+            encoded = json.dumps({"error": "Authentication required"}).encode("utf-8")
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="scanovhweb"')
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+        else:
+            self.send_response(302)
+            self.send_header("Location", "/login")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        return False
+
+    def _read_form(self) -> dict[str, list[str]]:
+        length = int(self.headers.get("Content-Length", "0"))
+        return parse_qs(self.rfile.read(length).decode("utf-8"))
+
+    def _handle_login(self) -> None:
+        form = self._read_form()
+        provided_password = form.get("password", [""])[0]
+        if not hmac.compare_digest(provided_password, self.server.password):
+            self._html(render_login("Mot de passe incorrect."), status=401)
+            return
+        token = secrets.token_urlsafe(32)
+        expires_in = self.server.session_ttl
+        with self.server.session_lock:
+            self.server.sessions[token] = time.time() + expires_in
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header(
+            "Set-Cookie",
+            f"{self.session_cookie}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={expires_in}",
+        )
         self.send_header("Content-Length", "0")
         self.end_headers()
-        return False
+
+    def _handle_logout(self) -> None:
+        token = self._session_token()
+        if token:
+            with self.server.session_lock:
+                self.server.sessions.pop(token, None)
+        self.send_response(303)
+        self.send_header("Location", "/login")
+        self.send_header(
+            "Set-Cookie",
+            f"{self.session_cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        )
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/login":
+            self._html(render_login())
+            return
+        if path == "/logout":
+            self._handle_logout()
+            return
         if path not in {"/healthz", "/favicon.ico"} and not self._require_auth():
             return
         if path == "/healthz":
@@ -564,23 +755,32 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/login":
+            self._handle_login()
+            return
+        if path == "/logout":
+            self._handle_logout()
+            return
         if not self._require_auth():
             return
-        path = self.path.split("?", 1)[0]
-        length = int(self.headers.get("Content-Length", "0"))
-        form = parse_qs(self.rfile.read(length).decode("utf-8"))
+        form = self._read_form()
 
         if path == "/reference":
             try:
+                current = self.server.store.reference()
                 reference = ReferenceConfig(
-                    cores=int(form.get("cores", ["6"])[0]),
-                    threads=int(form.get("threads", ["12"])[0]),
-                    ram_gb=int(form.get("ram_gb", ["32"])[0]),
-                    disks=form.get("disks", ["2x512 SSD NVMe"])[0],
-                    cpu_frequency=form.get("cpu_frequency", ["3,3-4,5"])[0],
-                    cpu_model=form.get("cpu_model", ["Xeon-E 2136"])[0],
+                    cores=int(form.get("cores", [str(current.cores)])[0]),
+                    threads=int(form.get("threads", [str(current.threads)])[0]),
+                    ram_gb=int(form.get("ram_gb", [str(current.ram_gb)])[0]),
+                    disks=form.get("disks", [current.disks])[0],
+                    cpu_frequency=form.get("cpu_frequency", [current.cpu_frequency])[0],
+                    cpu_model=form.get("cpu_model", [current.cpu_model])[0],
                     price_ttc=float(
-                        form.get("price_ttc", ["42.76"])[0].replace(",", ".")
+                        form.get("price_ttc", [str(current.price_ttc)])[0].replace(",", ".")
+                    ),
+                    budget_max_percent=float(
+                        form.get("budget_max_percent", [str(current.budget_max_percent)])[0].replace(",", ".")
                     ),
                 )
                 self.server.store.save_reference(reference)
@@ -602,6 +802,23 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                         form.get("interval_hours", [str(current.interval_hours)])[0]
                     ),
                     minute=int(form.get("minute", [str(current.minute)])[0]),
+                    second_enabled=form.get("second_enabled", [""])[0].lower()
+                    in {"1", "true", "yes", "on"},
+                    second_start_hour=int(
+                        form.get("second_start_hour", [str(current.second_start_hour)])[0]
+                    ),
+                    second_end_hour=int(
+                        form.get("second_end_hour", [str(current.second_end_hour)])[0]
+                    ),
+                    second_interval_hours=int(
+                        form.get(
+                            "second_interval_hours",
+                            [str(current.second_interval_hours)],
+                        )[0]
+                    ),
+                    second_minute=int(
+                        form.get("second_minute", [str(current.second_minute)])[0]
+                    ),
                 )
                 self.server.store.save_scan_schedule(schedule)
                 self.server.store.set_error(None)
@@ -615,11 +832,19 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             filter_id = form.get("filter_id", ["france_8_16"])[0]
             self.server.store.set_active_filter(filter_id)
             self._redirect()
+        elif path == "/filters/delete":
+            filter_id = form.get("filter_id", [""])[0]
+            try:
+                self.server.store.delete_custom_filter(filter_id)
+                self.server.store.set_error(None)
+            except ValueError as exc:
+                self.server.store.set_error(str(exc))
+            self._redirect()
         elif path == "/filters/generate":
             description = form.get("description", [""])[0]
             try:
                 if not self.server.llm or not self.server.llm.enabled:
-                    raise RuntimeError("LLM non configuré : renseignez LLM_API_KEY dans .env")
+                    raise RuntimeError("LLM non configuré : vérifiez LLM_PROVIDER, LLM_BASE_URL, LLM_MODEL et LLM_API_KEY")
                 filter = self.server.llm.generate_filter(description)
                 self.server.store.save_custom_filter(filter)
                 self.server.store.set_active_filter(filter.id)
@@ -635,15 +860,16 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             "/schedule": "/planification",
             "/reference": "/reglages",
             "/filters/select": "/reglages",
+            "/filters/delete": "/reglages",
             "/filters/generate": "/reglages",
         }.get(path, "/")
         self.send_response(303)
         self.send_header("Location", location)
         self.end_headers()
 
-    def _html(self, content: str):
+    def _html(self, content: str, status: int = 200):
         encoded = content.encode("utf-8")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
@@ -668,4 +894,7 @@ class ScanHTTPServer(ThreadingHTTPServer):
         self.llm = llm
         self.username = username
         self.password = password
+        self.sessions: dict[str, float] = {}
+        self.session_lock = Lock()
+        self.session_ttl = 12 * 60 * 60
         super().__init__(address, ScanRequestHandler)

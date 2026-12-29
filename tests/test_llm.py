@@ -104,10 +104,10 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(captured["max_tokens"], 200)
         self.assertEqual(captured["reasoning_effort"], "low")
 
-    def test_default_model_is_flash(self):
+    def test_default_model_is_flash_and_model_is_configurable(self):
         self.assertEqual(LLMClient({}).model, "mistral-5-flash")
-        self.assertEqual(LLMClient({"MISTRAL_MODEL": "custom"}).model, "custom")
-        self.assertEqual(LLMClient({"LLM_MODEL": "old-model"}).model, "mistral-5-flash")
+        self.assertEqual(LLMClient({"LLM_MODEL": "custom"}).model, "custom")
+        self.assertEqual(LLMClient({"MISTRAL_MODEL": "legacy"}).model, "legacy")
 
     def test_analysis_prompt_contains_budget_thresholds(self):
         client = LLMClient({"LLM_API_KEY": "test"})
@@ -263,7 +263,7 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(line["custom_id"], "variant-1")
         self.assertEqual(line["body"]["model"], "mistral-5-flash")
         self.assertEqual(line["body"]["max_tokens"], 300)
-        self.assertEqual(line["body"]["temperature"], 0.2)
+        self.assertNotIn("temperature", line["body"])
         self.assertEqual(line["body"]["reasoning_effort"], "low")
         self.assertEqual(line["body"]["prompt_cache_key"], PROMPT_CACHE_KEY)
         self.assertEqual(captured["path"], "/batch/jobs")
@@ -293,6 +293,97 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(usage["calls"], 1)
         self.assertEqual(usage["total_tokens"], 27)
         self.assertEqual(usage["cached_tokens"], 10)
+
+    def test_openai_compatible_provider_omits_mistral_parameters(self):
+        client = LLMClient(
+            {
+                "LLM_PROVIDER": "openai-compatible",
+                "LLM_BASE_URL": "http://127.0.0.1:8000/v1",
+                "LLM_MODEL": "local-model",
+            }
+        )
+        self.assertTrue(client.enabled)
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["request"] = request
+            return FakeResponse(completion_payload())
+
+        with patch("scanovhweb.llm.urlopen", side_effect=fake_urlopen):
+            result = client.chat(
+                "system",
+                "user",
+                reasoning_effort="low",
+                prompt_cache_key=PROMPT_CACHE_KEY,
+            )
+
+        self.assertEqual(result, "ok")
+        payload = json.loads(captured["request"].data)
+        self.assertEqual(payload["model"], "local-model")
+        self.assertEqual(payload["temperature"], 0.2)
+        self.assertNotIn("reasoning_effort", payload)
+        self.assertNotIn("prompt_cache_key", payload)
+        self.assertNotIn("Authorization", captured["request"].headers)
+
+    def test_mistral_reasoning_omits_temperature(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["request"] = request
+            return FakeResponse(completion_payload())
+
+        with patch("scanovhweb.llm.urlopen", side_effect=fake_urlopen):
+            client.chat("system", "user", reasoning_effort="low")
+
+        payload = json.loads(captured["request"].data)
+        self.assertEqual(payload["reasoning_effort"], "low")
+        self.assertNotIn("temperature", payload)
+
+    def test_temperature_reasoning_error_retries_without_temperature(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        requests = []
+        error = HTTPError(
+            "https://api.mistral.ai/v1/chat/completions",
+            400,
+            "Bad Request",
+            {},
+            BytesIO(
+                b'{"message":"temperature is controlled by reasoning_effort for this model; omit it or use 1.0."}'
+            ),
+        )
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            if len(requests) == 1:
+                raise error
+            return FakeResponse(completion_payload())
+
+        payload = {
+            "model": client.model,
+            "messages": [{"role": "user", "content": "user"}],
+            "temperature": 0.2,
+            "reasoning_effort": "low",
+        }
+        with patch("scanovhweb.llm.urlopen", side_effect=fake_urlopen):
+            result = client._chat_request(payload)
+
+        self.assertEqual(result["choices"][0]["message"]["content"], "ok")
+        self.assertEqual(len(requests), 2)
+        retry_payload = json.loads(requests[1].data)
+        self.assertNotIn("temperature", retry_payload)
+        self.assertEqual(retry_payload["reasoning_effort"], "low")
+
+    def test_generic_provider_does_not_use_batch_api(self):
+        client = LLMClient(
+            {
+                "LLM_PROVIDER": "local",
+                "LLM_BASE_URL": "http://127.0.0.1:8000/v1",
+                "LLM_MODEL": "local-model",
+            }
+        )
+        with self.assertRaisesRegex(RuntimeError, "Batch"):
+            client.create_batch([("variant", "system", "user")])
 
 
 if __name__ == "__main__":

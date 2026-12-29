@@ -279,6 +279,29 @@ class ManagerTests(unittest.TestCase):
                 )
             )
 
+    def test_auto_scan_uses_sync_for_non_batch_provider(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_reference(ReferenceConfig(price_ttc=100.0))
+            interesting = priced_variant("interesting", 120.0)
+            llm = RecordingLLM()
+            llm.supports_batch = False
+            manager = ScanManager(
+                store,
+                FakeClient([interesting]),
+                EmailNotifier({}),
+                llm,
+            )
+
+            manager._run(auto=True)
+
+            self.assertEqual(llm.calls, ["interesting"])
+            self.assertEqual(llm.batch_calls, [])
+            self.assertEqual(
+                store.report()["variants"][0]["llm_analysis"],
+                "analyse interesting",
+            )
+
     def test_unknown_price_does_not_call_llm(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")

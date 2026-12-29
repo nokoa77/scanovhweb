@@ -82,6 +82,82 @@ class SchedulerTests(unittest.TestCase):
             ScanScheduler._same_slot(slot, "2026-01-01T09:00:00+00:00")
         )
 
+    def test_second_pass_has_independent_slots(self):
+        schedule = ScanSchedule(
+            enabled=False,
+            second_enabled=True,
+            second_start_hour=10,
+            second_end_hour=10,
+            second_interval_hours=1,
+            second_minute=32,
+        )
+        self.assertIsNone(
+            ScanScheduler.slot_for(datetime(2026, 1, 1, 10, 32), schedule)
+        )
+        slot = ScanScheduler.slot_for(
+            datetime(2026, 1, 1, 10, 32), schedule, pass_number=2
+        )
+        self.assertEqual((slot.hour, slot.minute), (10, 32))
+        self.assertIsNone(
+            ScanScheduler.slot_for(
+                datetime(2026, 1, 1, 10, 31), schedule, pass_number=2
+            )
+        )
+
+    def test_overlapping_passes_share_one_scan(self):
+        class Manager:
+            def __init__(self):
+                self.calls = 0
+
+            def start_scan(self, auto=False):
+                self.calls += 1
+                scheduler._stop.set()
+                return True
+
+        class Store:
+            def __init__(self):
+                self.first_writes = []
+                self.second_writes = []
+
+            def scan_schedule(self):
+                return ScanSchedule(
+                    enabled=True,
+                    start_hour=10,
+                    end_hour=10,
+                    interval_hours=1,
+                    minute=32,
+                    second_enabled=True,
+                    second_start_hour=10,
+                    second_end_hour=10,
+                    second_interval_hours=1,
+                    second_minute=32,
+                )
+
+            def last_auto_scan(self):
+                return None
+
+            def set_last_auto_scan(self, value):
+                self.first_writes.append(value)
+
+            def last_auto_scan_second(self):
+                return None
+
+            def set_last_auto_scan_second(self, value):
+                self.second_writes.append(value)
+
+        manager = Manager()
+        store = Store()
+        scheduler = ScanScheduler(manager, store, interval=0, tz=ZoneInfo("UTC"))
+        with patch("scanovhweb.scheduler.datetime") as datetime_mock:
+            datetime_mock.now.return_value = datetime(
+                2026, 1, 1, 10, 32, tzinfo=ZoneInfo("UTC")
+            )
+            scheduler.run()
+
+        self.assertEqual(manager.calls, 1)
+        self.assertEqual(len(store.first_writes), 1)
+        self.assertEqual(len(store.second_writes), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

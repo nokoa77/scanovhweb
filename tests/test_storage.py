@@ -94,6 +94,41 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(schedule.interval_hours, 1)
             self.assertEqual(schedule.minute, 32)
 
+    def test_budget_second_schedule_and_filter_deletion_persist(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "state.json"
+            store = StateStore(path)
+            self.assertEqual(store.reference().budget_max_percent, 75.0)
+            store.save_reference(
+                ReferenceConfig(price_ttc=100.0, budget_max_percent=50.0)
+            )
+            store.save_scan_schedule(
+                ScanSchedule(
+                    second_enabled=True,
+                    second_start_hour=20,
+                    second_end_hour=22,
+                    second_interval_hours=2,
+                    second_minute=15,
+                )
+            )
+            custom_filter = Filters(
+                id="custom", name="Personnalisé", custom=True, countries=["FR"]
+            )
+            store.save_custom_filter(custom_filter)
+            store.set_active_filter("custom")
+            store.set_last_auto_scan_second("2026-01-01T20:15:00+00:00")
+
+            reloaded = StateStore(path)
+            self.assertEqual(reloaded.reference().budget_max_percent, 50.0)
+            self.assertTrue(reloaded.scan_schedule().second_enabled)
+            self.assertEqual(reloaded.scan_schedule().second_minute, 15)
+            self.assertEqual(
+                reloaded.last_auto_scan_second(), "2026-01-01T20:15:00+00:00"
+            )
+            reloaded.delete_custom_filter("custom")
+            self.assertEqual(reloaded.custom_filters(), [])
+            self.assertEqual(reloaded.active_filter().id, "france_8_16")
+
 
 if __name__ == "__main__":
     unittest.main()
