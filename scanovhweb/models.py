@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .criteria import optional_float
 from .disks import normalize_disk_types
 
 
@@ -13,11 +14,15 @@ class ReferenceConfig:
     cpu_frequency: str = "3,3-4,5"
     cpu_model: str = "Xeon-E 2136"
     price_ttc: float = 42.76
-    budget_max_percent: float = 75.0
+    installation_ht: float | None = None
+    installation_ttc: float | None = None
+    server_preferences: str = ""
 
     def __post_init__(self) -> None:
-        if self.budget_max_percent < 0:
-            raise ValueError("Le budget maximal en pourcentage doit être positif ou nul")
+        for name in ("price_ttc", "installation_ht", "installation_ttc"):
+            value = getattr(self, name)
+            if value is not None and value < 0:
+                raise ValueError(f"{name} doit être positif ou nul")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReferenceConfig":
@@ -29,7 +34,37 @@ class ReferenceConfig:
             cpu_frequency=str(data.get("cpu_frequency", "3,3-4,5")),
             cpu_model=str(data.get("cpu_model", "Xeon-E 2136")),
             price_ttc=float(data.get("price_ttc", 42.76)),
-            budget_max_percent=float(data.get("budget_max_percent", 75.0)),
+            installation_ht=optional_float(data.get("installation_ht")),
+            installation_ttc=optional_float(data.get("installation_ttc")),
+            server_preferences=str(data.get("server_preferences", "") or ""),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EmailSettings:
+    enabled: bool | None = None
+    to_address: str | None = None
+    auto_enabled: bool = True
+    manual_enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EmailSettings":
+        def boolean(key: str, default: bool) -> bool:
+            value = data.get(key, default)
+            if isinstance(value, str):
+                return value.strip().lower() in {"1", "true", "yes", "on"}
+            return bool(value)
+
+        enabled = data.get("enabled")
+        to_address = data.get("to_address")
+        return cls(
+            enabled=None if enabled is None else boolean("enabled", False),
+            to_address=None if to_address is None else str(to_address),
+            auto_enabled=boolean("auto_enabled", True),
+            manual_enabled=boolean("manual_enabled", True),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,9 +80,42 @@ class Filters:
     threads: int | None = 16
     max_price_ttc: float | None = None
     min_ram_gb: float | None = None
+    max_ram_gb: float | None = None
+    min_cpu_frequency_ghz: float | None = None
+    max_cpu_frequency_ghz: float | None = None
+    max_installation_ttc: float | None = None
+    max_recurring_price_ttc: float | None = None
     custom: bool = False
     disk_types: list[str] = field(default_factory=list)
     exclude_disk_types: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_price_ttc",
+            "min_ram_gb",
+            "max_ram_gb",
+            "min_cpu_frequency_ghz",
+            "max_cpu_frequency_ghz",
+            "max_installation_ttc",
+            "max_recurring_price_ttc",
+        ):
+            value = getattr(self, name)
+            if value is not None and value < 0:
+                raise ValueError(f"{name} doit être positif ou nul")
+        if (
+            self.min_ram_gb is not None
+            and self.max_ram_gb is not None
+            and self.min_ram_gb > self.max_ram_gb
+        ):
+            raise ValueError("La RAM minimale doit être inférieure ou égale à la maximale")
+        if (
+            self.min_cpu_frequency_ghz is not None
+            and self.max_cpu_frequency_ghz is not None
+            and self.min_cpu_frequency_ghz > self.max_cpu_frequency_ghz
+        ):
+            raise ValueError(
+                "La fréquence CPU minimale doit être inférieure ou égale à la maximale"
+            )
 
     @classmethod
     def france_8_16(cls) -> "Filters":
@@ -66,16 +134,25 @@ class Filters:
     def from_dict(cls, data: dict[str, Any]) -> "Filters":
         cores = data.get("cores", 8)
         threads = data.get("threads", 16)
-        max_price_ttc = data.get("max_price_ttc")
-        min_ram_gb = data.get("min_ram_gb")
         return cls(
             id=str(data.get("id", "france_8_16")),
             name=str(data.get("name", "France + 8c/16t")),
             countries=[str(country) for country in data.get("countries", ["FR"])],
             cores=int(cores) if cores is not None else None,
             threads=int(threads) if threads is not None else None,
-            max_price_ttc=float(max_price_ttc) if max_price_ttc is not None else None,
-            min_ram_gb=float(min_ram_gb) if min_ram_gb is not None else None,
+            max_price_ttc=optional_float(data.get("max_price_ttc")),
+            min_ram_gb=optional_float(data.get("min_ram_gb")),
+            max_ram_gb=optional_float(data.get("max_ram_gb")),
+            min_cpu_frequency_ghz=optional_float(
+                data.get("min_cpu_frequency_ghz")
+            ),
+            max_cpu_frequency_ghz=optional_float(
+                data.get("max_cpu_frequency_ghz")
+            ),
+            max_installation_ttc=optional_float(data.get("max_installation_ttc")),
+            max_recurring_price_ttc=optional_float(
+                data.get("max_recurring_price_ttc")
+            ),
             custom=bool(data.get("custom", False)),
             disk_types=normalize_disk_types(data.get("disk_types")),
             exclude_disk_types=normalize_disk_types(data.get("exclude_disk_types")),

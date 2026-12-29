@@ -90,6 +90,43 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(filter.exclude_disk_types, ["SATA"])
         self.assertIn("hors SATA", filter.name)
 
+    def test_generate_filter_reads_extended_criteria(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        captured = {}
+
+        def fake_chat(system, user, **kwargs):
+            captured["system"] = system
+            return (
+                '{"name":"France CPU et RAM","countries":["FR"],'
+                '"min_cpu_frequency_ghz":4,"min_ram_gb":64,"max_ram_gb":128,'
+                '"max_installation_ttc":100,"max_recurring_price_ttc":80}'
+            )
+
+        client.chat = fake_chat
+        filter = client.generate_filter("France CPU et RAM")
+
+        self.assertIn("éliminatoire", captured["system"])
+        self.assertEqual(filter.min_cpu_frequency_ghz, 4.0)
+        self.assertEqual(filter.min_ram_gb, 64.0)
+        self.assertEqual(filter.max_ram_gb, 128.0)
+        self.assertEqual(filter.max_installation_ttc, 100.0)
+        self.assertEqual(filter.max_recurring_price_ttc, 80.0)
+
+    def test_generate_filter_fallback_reads_extended_criteria(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        client.chat = lambda system, user, **kwargs: ""
+
+        filter = client.generate_filter(
+            "France, RAM ≥ 64 Go, CPU ≥ 4 GHz, "
+            "installation ≤ 100 €, loyer récurrent ≤ 80 €"
+        )
+
+        self.assertEqual(filter.countries, ["FR"])
+        self.assertEqual(filter.min_ram_gb, 64.0)
+        self.assertEqual(filter.min_cpu_frequency_ghz, 4.0)
+        self.assertEqual(filter.max_installation_ttc, 100.0)
+        self.assertEqual(filter.max_recurring_price_ttc, 80.0)
+
     def test_filter_generation_uses_low_reasoning_and_500_tokens(self):
         client = LLMClient({"LLM_API_KEY": "test"})
         captured = {}
@@ -141,7 +178,7 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(LLMClient({"LLM_MODEL": "custom"}).model, "custom")
         self.assertEqual(LLMClient({"MISTRAL_MODEL": "legacy"}).model, "legacy")
 
-    def test_analysis_prompt_contains_budget_thresholds(self):
+    def test_analysis_prompt_contains_server_preferences(self):
         client = LLMClient({"LLM_API_KEY": "test"})
         captured = {}
 
@@ -151,7 +188,14 @@ class LLMTests(unittest.TestCase):
             return "analyse"
 
         client.chat = fake_chat
-        reference = ReferenceConfig(price_ttc=100.0)
+        reference = ReferenceConfig(
+            price_ttc=100.0,
+            installation_ttc=20.0,
+            server_preferences=(
+                "Je veux un CPU rapide, 64 Go de RAM, des frais d’installation limités "
+                "et un loyer proche de la référence."
+            ),
+        )
         variant = OfferVariant(
             key="key",
             server="SYS-3",
@@ -172,9 +216,11 @@ class LLMTests(unittest.TestCase):
 
         client.analyze_variant(reference, variant)
 
-        self.assertIn("+30 %", captured["user"])
-        self.assertIn("+50 %", captured["user"])
-        self.assertIn("au-delà de +75 %", captured["user"])
+        self.assertIn("Je veux un CPU rapide", captured["user"])
+        self.assertIn("non éliminatoire", captured["user"])
+        self.assertIn("Loyer récurrent", captured["user"])
+        self.assertIn("Installation", captured["user"])
+        self.assertIn("ne filtrent pas", captured["user"])
         self.assertEqual(captured["options"]["max_tokens"], 300)
         self.assertEqual(captured["options"]["reasoning_effort"], "low")
         self.assertEqual(captured["options"]["prompt_cache_key"], PROMPT_CACHE_KEY)

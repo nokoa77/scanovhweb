@@ -141,6 +141,25 @@ class OVHTests(unittest.TestCase):
         self.assertEqual(variant.installation_ttc, 89.99)
         self.assertEqual(variant.availability, "1H-low")
 
+        matching, _ = client.scan(
+            Filters(
+                cores=None,
+                threads=None,
+                min_ram_gb=32,
+                max_recurring_price_ttc=90,
+                max_installation_ttc=90,
+            )
+        )
+        self.assertEqual(len(matching), 1)
+        too_expensive, _ = client.scan(
+            Filters(cores=None, threads=None, max_recurring_price_ttc=80)
+        )
+        self.assertEqual(too_expensive, [])
+        too_much_installation, _ = client.scan(
+            Filters(cores=None, threads=None, max_installation_ttc=80)
+        )
+        self.assertEqual(too_much_installation, [])
+
         expensive_only, _ = client.scan(
             Filters(cores=None, threads=None, max_price_ttc=60)
         )
@@ -172,6 +191,91 @@ class OVHTests(unittest.TestCase):
         self.assertFalse(
             OVHClient._variant_matches_filters(
                 offer, {"ht": 60.0, "ttc": 72.0}, filters
+            )
+        )
+
+    def test_extended_filters_use_variant_cpu_installation_price_and_ram(self):
+        offer = SimpleNamespace(
+            cores=8, threads=16, cpu_frequency="3,2-4,6"
+        )
+
+        def filters(**changes):
+            values = {
+                "cores": None,
+                "threads": None,
+                "min_cpu_frequency_ghz": 4.0,
+                "min_ram_gb": 64.0,
+                "max_ram_gb": 128.0,
+                "max_installation_ttc": 100.0,
+                "max_recurring_price_ttc": 90.0,
+            }
+            values.update(changes)
+            return Filters(**values)
+
+        self.assertTrue(
+            OVHClient._variant_matches_filters(
+                offer,
+                {"ttc": 80.0},
+                filters(),
+                ram_gb=64,
+                installation_ttc=50.0,
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer,
+                {"ttc": 91.0},
+                filters(),
+                ram_gb=64,
+                installation_ttc=50.0,
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer,
+                {"ttc": 80.0},
+                filters(),
+                ram_gb=64,
+                installation_ttc=101.0,
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer,
+                {"ttc": 80.0},
+                filters(),
+                ram_gb=32,
+                installation_ttc=50.0,
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer,
+                {"ttc": 80.0},
+                filters(min_ram_gb=None, max_ram_gb=32),
+                ram_gb=64,
+                installation_ttc=50.0,
+            )
+        )
+        slow_offer = SimpleNamespace(
+            cores=8, threads=16, cpu_frequency="2,0-3,0"
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                slow_offer,
+                {"ttc": 80.0},
+                filters(),
+                ram_gb=64,
+                installation_ttc=50.0,
+            )
+        )
+        self.assertFalse(
+            OVHClient._variant_matches_filters(
+                offer,
+                {"ttc": None},
+                filters(),
+                ram_gb=64,
+                installation_ttc=50.0,
             )
         )
 

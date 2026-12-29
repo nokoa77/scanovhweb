@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 class ScanManager:
     SCAN_STEP_TOTAL = 5
-    BUDGET_THRESHOLD = 0.75
 
     def __init__(
         self,
@@ -76,18 +75,21 @@ class ScanManager:
             identical = self._is_identical(previous_report, variants)
 
             new_keys = current_keys - previous_keys
-            if self.notifier.enabled and new_keys:
+            if self.notifier.allows(auto) and new_keys:
                 self._set_progress(4, "Envoi des notifications email…")
                 new_variants = [
                     variant for variant in variants if variant.key in new_keys
                 ]
                 try:
-                    self.notifier.send_new(new_variants)
+                    self.notifier.send_new(new_variants, auto=auto)
                 except Exception as exc:
                     logger.warning("Email failed: %s", exc)
                     warnings.append(f"Email : {exc}")
             elif self.notifier.enabled:
-                self._set_progress(4, "Aucune nouvelle offre à notifier")
+                if new_keys:
+                    self._set_progress(4, "Notifications email désactivées pour ce type de scan")
+                else:
+                    self._set_progress(4, "Aucune nouvelle offre à notifier")
             else:
                 self._set_progress(4, "Notifications email désactivées")
 
@@ -125,27 +127,6 @@ class ScanManager:
         return getattr(variant, key, None)
 
     @classmethod
-    def _over_budget(cls, reference, variant) -> bool:
-        price = cls._value(variant, "price_ttc")
-        return (
-            price is not None
-            and reference.price_ttc > 0
-            and price
-            > reference.price_ttc * (1 + reference.budget_max_percent / 100)
-        )
-
-    @classmethod
-    def _budget_template(cls, reference, variant) -> str:
-        price = cls._value(variant, "price_ttc")
-        percent = (price / reference.price_ttc - 1) * 100
-        price_text = f"{price:.2f} € TTC/mois".replace(".", ",")
-        budget_text = f"{reference.budget_max_percent:g}".replace(".", ",")
-        return (
-            f"Cette variante à {price_text} ({percent:+.0f} %) "
-            f"dépasse ton plafond de +{budget_text} % et n'est pas intéressante."
-        )
-
-    @classmethod
     def _analysis_signature(cls, reference, variant, model: str = "") -> str:
         keys = (
             "server",
@@ -164,7 +145,6 @@ class ScanManager:
             "model": model,
             "reference": reference.to_dict(),
             "variant": {key: cls._value(variant, key) for key in keys},
-            "preferences": "ram_disk_cpu_price",
         }
         return json.dumps(payload, sort_keys=True, ensure_ascii=False)
 
@@ -179,15 +159,9 @@ class ScanManager:
                 previous_by_key[key] = previous
 
         pending = []
-        template_count = 0
         reused_count = 0
         cached_count = 0
         for variant in variants:
-            if self._over_budget(reference, variant):
-                variant.llm_analysis = self._budget_template(reference, variant)
-                template_count += 1
-                continue
-
             previous = previous_by_key.get(self._value(variant, "key"))
             previous_analysis = (
                 self._value(previous, "llm_analysis") if previous else None
@@ -199,15 +173,6 @@ class ScanManager:
                 reused_count += 1
                 continue
 
-            if self._value(variant, "price_ttc") is None or reference.price_ttc <= 0:
-                budget_text = f"{reference.budget_max_percent:g}".replace(".", ",")
-                variant.llm_analysis = (
-                    "Prix de référence ou de variante inconnu : impossible "
-                    f"d'évaluer le budget de +{budget_text} %."
-                )
-                template_count += 1
-                continue
-
             signature = self._analysis_signature(reference, variant, model)
             if signature in cache:
                 variant.llm_analysis = cache[signature]
@@ -216,10 +181,9 @@ class ScanManager:
             pending.append((variant, signature))
 
         logger.info(
-            "LLM enrichment planned variants=%d pending=%d template=%d reused=%d cached=%d",
+            "LLM enrichment planned variants=%d pending=%d reused=%d cached=%d",
             len(variants),
             len(pending),
-            template_count,
             reused_count,
             cached_count,
         )
@@ -298,6 +262,10 @@ class ScanManager:
             fingerprint.append(
                 (
                     value("key"),
+                    value("cpu_model"),
+                    value("cores"),
+                    value("threads"),
+                    value("cpu_frequency"),
                     value("availability"),
                     value("price_ht"),
                     value("price_ttc"),

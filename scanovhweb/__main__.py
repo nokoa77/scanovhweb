@@ -34,7 +34,7 @@ def main() -> None:
     port = int(os.environ.get("SCANOVHWEB_PORT", "4001"))
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
     store = StateStore(data_dir / "state.json")
-    notifier = EmailNotifier(os.environ)
+    notifier = EmailNotifier(os.environ, store=store)
     llm = LLMClient(os.environ)
     logger.info(
         "LLM configured provider=%s model=%s enabled=%s",
