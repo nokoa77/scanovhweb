@@ -3,6 +3,7 @@ import binascii
 import html
 import hmac
 import json
+import logging
 import secrets
 import time
 from datetime import datetime
@@ -18,6 +19,8 @@ from .notifier import EmailNotifier
 from .storage import StateStore
 from .timezone import get_timezone
 
+logger = logging.getLogger(__name__)
+
 PAGE_CSS = """
 :root{--ink:#17233c;--muted:#667085;--primary:#5b5bd6;--primary-dark:#4343a6;--accent:#0e9f8a;--accent-soft:#e6f7f3;--danger:#c4320a;--warning:#8a5a00;--bg:#f4f6fb;--card:#fff;--line:#e4e7ec;--soft:#f8f9fc}
 *{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.5}main{max-width:1400px;margin:auto;padding:1.5rem}a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline}.app-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.25rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;font-weight:700;color:var(--primary);margin:0 0 .25rem}h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;margin:.2rem 0 .5rem;color:var(--ink)}h2{font-size:1.15rem;margin:0 0 .75rem}.header-meta,.muted,small,.help{color:var(--muted)}.status-pill{display:inline-flex;align-items:center;gap:.4rem;background:var(--accent-soft);color:#087b6c;padding:.4rem .7rem;border-radius:999px;font-size:.8rem;font-weight:700;white-space:nowrap}.status-pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}.top-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem}.top-nav a{padding:.45rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:white;font-weight:600}.card{background:var(--card);padding:1.25rem;margin:1rem 0;border:1px solid var(--line);border-radius:1rem;box-shadow:0 4px 16px #17233c08}.card-header{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start}.card-header p{margin:.2rem 0 0}.hero{background:linear-gradient(135deg,#17233c,#343a78);color:white;border:0}.hero h2,.hero p{color:white}.hero .muted{color:#d9def5}.hero .status-pill{background:#ffffff20;color:white}.hero .status-pill::before{background:#6ee7d0}.hero button{background:white;color:var(--ink);border-color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1rem}.settings-grid .card{margin:0}label{display:block;font-size:.88rem;font-weight:600}input,select{width:100%;padding:.65rem .7rem;margin-top:.3rem;border:1px solid #cfd4df;border-radius:.55rem;background:white;color:var(--ink);font:inherit}input:focus,select:focus{outline:3px solid #5b5bd622;border-color:var(--primary)}.check{display:flex;align-items:center;gap:.55rem;font-weight:600}.check input{width:auto;margin:0;accent-color:var(--primary)}button,.button{display:inline-block;padding:.65rem 1rem;margin-top:.8rem;cursor:pointer;background:var(--primary);color:white;border:1px solid var(--primary);border-radius:.6rem;font-weight:700}button:hover{background:var(--primary-dark)}button.secondary{background:white;color:var(--primary)}button:disabled{opacity:.55;cursor:not-allowed}.help{font-size:.82rem;margin:.65rem 0}.error{color:var(--danger);background:#fff1f0;padding:.75rem;border-radius:.6rem}.warning{color:var(--warning)}small{color:var(--muted)}.badge{display:inline-block;padding:.15rem .45rem;border-radius:.4rem;background:#eef0ff;color:var(--primary);font-size:.75rem;font-weight:700}.badge.new{background:#fff4cc;color:#8a5a00}.iso{background:#f0fdf9;border-color:#b7e7dc}.schedule-summary{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}.schedule-summary span{background:var(--soft);border:1px solid var(--line);padding:.35rem .55rem;border-radius:.5rem;font-size:.85rem}.hero .schedule-summary span{background:#ffffff12;border-color:#ffffff30;color:white}.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:.75rem}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.7rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef0ff;color:var(--ink);font-size:.8rem}tr.new{background:#fff9e6}tbody tr:last-child td{border-bottom:0}@media(max-width:700px){main{padding:1rem}.app-header{display:block}.status-pill{margin-top:.75rem}.card{padding:1rem;border-radius:.8rem}.settings-grid{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.table-wrap{border:0;overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tr{margin-bottom:1rem;border:1px solid var(--line);border-radius:.75rem;overflow:hidden;background:white}td{display:flex;justify-content:space-between;gap:1rem;padding:.55rem .7rem;border-bottom:1px solid var(--line)}td:last-child{border-bottom:0}td::before{content:attr(data-label);font-weight:700;color:var(--muted);flex:0 0 42%}td>*{min-width:0}th,td{font-size:.9rem}.top-nav a{flex:1;text-align:center}}
@@ -28,7 +31,7 @@ PAGE_CSS += """
 @media(max-width:700px){main{padding-bottom:6rem}.top-nav{display:none}.bottom-nav{display:flex;position:fixed;z-index:50;left:0;right:0;bottom:0;background:#12151d;border-top:1px solid #2a3042;padding:.55rem .35rem calc(.55rem + env(safe-area-inset-bottom));box-shadow:0 -5px 20px #17233c20}.bottom-nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:.15rem;color:#aab2c5;font-size:.72rem;font-weight:700;text-decoration:none;position:relative;padding:.2rem}.bottom-nav a .tab-icon{font-size:1.1rem;line-height:1}.bottom-nav a.active{color:#aab7ff}.bottom-nav .tab-count{position:absolute;top:-.35rem;right:18%}.desktop-table{display:none}.mobile-offers{display:grid;gap:.75rem}.kpis{gap:.45rem}.kpi{padding:.75rem .35rem}.kpi strong{font-size:1.05rem}.offer-card-top{display:block}.offer-price{text-align:left;margin-top:.55rem}.offer-price strong{display:inline;font-size:1.35rem}.offer-price small{display:inline;margin-left:.3rem}.offer-detail-grid{grid-template-columns:1fr}.app-header .status-pill{white-space:normal}}
 """
 PAGE_CSS += """
-.login-main{max-width:520px;margin:10vh auto;padding:1rem}.login-card{margin:0}.login-card input{font-size:1rem}.filter-list{list-style:none;padding:0;margin:.75rem 0}.filter-list li{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:.55rem 0;border-bottom:1px solid var(--line)}.filter-list li:last-child{border-bottom:0}.filter-list form{margin:0;flex:none}.filter-list button{margin:0;padding:.4rem .65rem}fieldset{border:1px solid var(--line);border-radius:.75rem;padding:.85rem;margin:0 0 1rem}legend{font-weight:700;padding:0 .35rem}
+.login-main{max-width:520px;margin:10vh auto;padding:1rem}.login-card{margin:0}.login-card input{font-size:1rem}.filter-list{list-style:none;padding:0;margin:.75rem 0}.filter-list li{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:.55rem 0;border-bottom:1px solid var(--line)}.filter-list li:last-child{border-bottom:0}.filter-list form{margin:0;flex:none}.filter-list button{margin:0;padding:.4rem .65rem}fieldset{border:1px solid var(--line);border-radius:.75rem;padding:.85rem;margin:0 0 1rem}legend{font-weight:700;padding:0 .35rem}.nav-icon{margin-right:.35rem}.top-nav a.nav-logout{color:var(--danger);border-color:#e5b1a8}.top-nav a.nav-logout:hover{background:#fff1f0}.bottom-nav a.nav-logout{color:#ff8a80}@media(max-width:700px){.bottom-nav{overflow-x:auto}.bottom-nav a{min-width:4.5rem}}
 """
 
 
@@ -235,44 +238,56 @@ def _render_home_highlights(
         full_results_link = (
             f'<p><a href="/scans/{latest_full_index}">Voir les derniers résultats complets</a></p>'
         )
-    return f'<div class="home-highlights">{kpis}{best_card}{full_results_link}</div>'
+    scan_used = (
+        f'<p class="scan-used">Scan utilisé : <strong>{_escape(_format_scan_date(report.get("scanned_at", "")))}</strong> · {_source(report)}'
+        + (" · ISO" if report.get("identical") else "")
+        + "</p>"
+        if report
+        else '<p class="scan-used">Scan utilisé : aucun scan</p>'
+    )
+    return f'<div class="home-highlights">{scan_used}{kpis}{best_card}{full_results_link}</div>'
+
+
+def _navigation_links() -> list[tuple[str, str, str, str]]:
+    return [
+        ("/", "accueil", "⌂", "Accueil"),
+        ("/resultats", "resultats", "▦", "Résultats"),
+        ("/planification", "planification", "◷", "Planification"),
+        ("/reglages", "reglages", "⚙", "Réglages"),
+        ("/archives", "archives", "▤", "Archives"),
+        ("/logout", "logout", "↪", "Déconnexion"),
+    ]
 
 
 def _top_nav(active: str = "") -> str:
-    links = [
-        ("/", "accueil", "Accueil"),
-        ("/resultats", "resultats", "Résultats"),
-        ("/planification", "planification", "Planification"),
-        ("/reglages", "reglages", "Réglages"),
-    ]
     parts = []
-    for href, key, label in links:
-        class_attr = ' class="active"' if active == key else ""
-        parts.append(f'<a href="{href}"{class_attr}>{label}</a>')
-    archive_class = ' class="active"' if active == "archives" else ""
-    parts.append(f'<a href="/archives"{archive_class}>Archives</a>')
-    parts.append('<a href="/logout">Déconnexion</a>')
+    for href, key, icon, label in _navigation_links():
+        classes = []
+        if active == key:
+            classes.append("active")
+        if key == "logout":
+            classes.append("nav-logout")
+        class_attr = f' class="{" ".join(classes)}"' if classes else ""
+        aria = ' aria-current="page"' if active == key else ""
+        parts.append(
+            f'<a href="{href}"{class_attr}{aria}><span class="nav-icon" aria-hidden="true">{icon}</span>{label}</a>'
+        )
     return f'<nav class="top-nav" aria-label="Navigation">' + "".join(parts) + "</nav>"
 
 
 def _bottom_nav(active: str = "", variant_count: int = 0) -> str:
-    links = [
-        ("/", "accueil", "⌂", "Accueil"),
-        ("/resultats", "resultats", "▦", "Résultats"),
-        ("/planification", "planification", "◷", "Planif."),
-        ("/reglages", "reglages", "⚙", "Réglages"),
-        ("/logout", "logout", "↪", "Sortie"),
-    ]
     parts = []
-    for href, key, icon, label in links:
+    for href, key, icon, label in _navigation_links():
         is_active = active == key
         class_name = "tab active" if is_active else "tab"
+        if key == "logout":
+            class_name += " nav-logout"
         aria = ' aria-current="page"' if is_active else ""
         badge = ""
         if key == "resultats" and variant_count:
             badge = f'<span class="tab-count">{variant_count}</span>'
         parts.append(
-            f'<a href="{href}" class="{class_name}"{aria}><span class="tab-icon">{icon}</span><span>{label}</span>{badge}</a>'
+            f'<a href="{href}" class="{class_name}"{aria}><span class="tab-icon" aria-hidden="true">{icon}</span><span>{label}</span>{badge}</a>'
         )
     return '<nav class="bottom-nav" aria-label="Navigation mobile">' + "".join(parts) + "</nav>"
 
@@ -381,11 +396,9 @@ def render_login(error: str = "") -> str:
 def render_archives(store: StateStore) -> str:
     history = store.scan_history()
     rows = []
-    for display_index, (index, report) in enumerate(
-        reversed(list(enumerate(history))), start=1
-    ):
+    for index, report in reversed(list(enumerate(history))):
         rows.append(
-            f"""<tr><td data-label="#">{display_index}</td><td data-label="Date">{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
+            f"""<tr><td data-label="#">{index + 1}</td><td data-label="Date">{_escape(_format_scan_date(report.get('scanned_at', '')))}</td>
 <td data-label="Type">{_source(report)}</td><td data-label="Variantes">{len(report.get('variants', []))}</td>
 <td data-label="Meilleure offre">{_price(_best_price(report.get('variants', [])))}</td>
 <td data-label="ISO">{'ISO' if report.get('identical') else ''}</td><td data-label="Détail"><a href="/scans/{index}">Détail</a></td></tr>"""
@@ -424,6 +437,7 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     schedule_checked = "checked" if schedule.enabled else ""
     second_schedule_checked = "checked" if schedule.second_enabled else ""
     latest_full_index = _latest_full_scan_index(history)
+    latest_index = len(history) - 1 if history else 0
 
     if manager.scanning:
         status = f"Scan en cours… {_escape(progress or '')}"
@@ -567,14 +581,14 @@ Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_
     parts.append(f'<section class="{results_class}">')
 
     parts.append(
-        '<div class="card-header"><div><p class="eyebrow">Résultats</p><h2>Historique des scans</h2></div><a href="/archives">Voir toutes les archives</a></div>'
+        '<div class="card-header"><div><p class="eyebrow">Résultats</p><h2>Dernier scan</h2></div><a href="/archives">Voir les archives</a></div>'
     )
-    if not history:
+    if not history and latest_report is None:
         parts.append('<section class="card">Lancez un scan pour actualiser les disponibilités.</section>')
     else:
-        start = max(0, len(history) - 10)
-        for index in range(len(history) - 1, start - 1, -1):
-            parts.append(_render_report(history[index], reference, index))
+        parts.append(
+            _render_report(latest_report, reference, latest_index, force_full=True)
+        )
     parts.append("</section>")
 
     if manager.scanning:
@@ -849,6 +863,7 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 self.server.store.save_custom_filter(filter)
                 self.server.store.set_active_filter(filter.id)
             except Exception as exc:
+                logger.exception("Custom filter generation failed: %s", exc)
                 self.server.store.set_error(str(exc))
             self._redirect()
         else:

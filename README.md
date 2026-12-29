@@ -7,11 +7,12 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 - Configuration d’un serveur de référence avec prix TTC, caractéristiques et budget maximal en pourcentage d’écart, sauvegardée dans `data/state.json`.
 - Filtres numérotés dans le menu : `défaut1`, `défaut2`, puis `perso1` à `perso5`. Les filtres personnalisés peuvent être supprimés et utilisent les critères SSD/NVMe/SATA à inclure ou exclure.
 - Scan manuel et deux passages automatiques optionnels et indépendants, avec chacun une plage horaire, un intervalle et une minute configurables. Par défaut, le premier passage est à **9h, 12h, 15h et 18h**.
-- Interface responsive avec navigation par onglets (`Accueil`, `Résultats`, `Planif.`, `Réglages`), fiches d’offres dépliables sur mobile et accueil avec chiffres clés/meilleure affaire.
+- Interface responsive avec navigation par onglets (`Accueil`, `Résultats`, `Planification`, `Réglages`, `Archives`, `Déconnexion`), icônes distinctes et déconnexion en rouge, fiches d’offres dépliables sur mobile et accueil avec chiffres clés/meilleure affaire.
 - Frais d’installation HT/TTC calculés pour chaque variante et affichés dans les résultats et les notifications.
 - Offres triées par prix récurrent TTC croissant, avec les prix inconnus en dernier. La meilleure affaire de l’accueil renvoie directement vers OVHcloud.
-- Historique de tous les scans, persisté dans `data/state.json` ; l’accueil n’affiche que les 10 derniers scans et `/archives` présente les scans du plus récent au plus ancien, numérotés à partir de 1, avec le meilleur prix.
-- Mention **ISO** avec le nombre de réponses et le meilleur prix pour un scan identique au précédent. Si le dernier scan est ISO, l’accueil propose les derniers résultats complets.
+- Historique de tous les scans, persisté dans `data/state.json` ; la page Résultats n’affiche que le dernier scan, y compris en version complète s’il est ISO. `/archives` présente les scans du plus récent au plus ancien, numérotés chronologiquement (le plus ancien = 1), avec le meilleur prix.
+- L’accueil rappelle la date et le type du scan utilisé. Si le dernier scan est ISO, un lien permet encore d’ouvrir les derniers résultats complets connus.
+- Mention **ISO** avec le nombre de réponses et le meilleur prix dans les archives ; la page Résultats affiche directement le contenu du dernier scan même s’il est ISO.
 - Dates des scans converties dans le fuseau configuré et affichées sans les secondes.
 - Progression pendant le scan en **5 étapes**, actualisée automatiquement dans la page.
 - Analyse LLM des différences avec le serveur de référence dans une colonne dédiée.
@@ -33,6 +34,14 @@ docker compose up --build
 Ouvrez [l’application locale](http://127.0.0.1:4001).
 
 Le conteneur utilise `network_mode: host` et aucun port n’est publié. Les données sont persistées dans `./data`.
+
+Les logs applicatifs sont envoyés sur la sortie standard/erreur du conteneur. Pour les suivre pendant l’utilisation :
+
+```bash
+docker compose logs -f --tail=200 scanovhweb
+```
+
+Le niveau `INFO` affiche le démarrage, les scans, les appels de génération de filtre et les erreurs détaillées. Pour voir aussi les requêtes LLM sans journaliser les clés API, passez `LOG_LEVEL=DEBUG` dans `.env` puis recréez le conteneur.
 
 Variante sans Compose :
 
@@ -76,13 +85,15 @@ Le provider est configurable avec `LLM_PROVIDER` :
 - `mistral` (défaut) : renseignez `LLM_API_KEY`. `LLM_BASE_URL` vaut `https://api.mistral.ai/v1` par défaut et `LLM_MODEL` vaut `mistral-5-flash` par défaut.
 - `openai-compatible` (aussi accepté : `openai`, `local`) : renseignez `LLM_BASE_URL`, par exemple l’URL `/v1` d’un serveur local, et `LLM_MODEL`. `LLM_API_KEY` est facultatif pour un provider local.
 
-Tous les appels passent par le même client. Pour Mistral, les analyses utilisent `reasoning_effort=low`, `max_tokens=300` et `prompt_cache_key=scanovhweb-reference` ; la génération de filtres utilise `reasoning_effort=low` et `max_tokens=200`. Lorsque le reasoning est actif, le paramètre `temperature` est omis pour éviter l’erreur « temperature is controlled by reasoning_effort ». Les providers OpenAI-compatibles reçoivent un payload standard avec `temperature=0.2`, sans `reasoning_effort` ni `prompt_cache_key`.
+Tous les appels passent par le même client. Pour Mistral, les analyses utilisent `reasoning_effort=low`, `max_tokens=300` et `prompt_cache_key=scanovhweb-reference` ; la génération de filtres utilise `reasoning_effort=low` et `max_tokens=500` pour laisser de la place aux tokens de reasoning. Lorsque le reasoning est actif, le paramètre `temperature` est omis pour éviter l’erreur « temperature is controlled by reasoning_effort ». Les providers OpenAI-compatibles reçoivent un payload standard avec `temperature=0.2`, sans `reasoning_effort` ni `prompt_cache_key`.
 
 Le budget par défaut considère **+30 %/mois acceptable**, **+50 %/mois limite** et **au-delà de +75 %/mois trop cher** ; le plafond est ajustable dans **Réglages → Serveur de référence**. Avant l’enrichissement, les variantes au-dessus de ce plafond reçoivent un texte par template sans appel LLM. Les variantes ISO réutilisent l’analyse du scan précédent lorsque leur signature est identique.
 
 Pour Mistral, le bouton manuel utilise les appels synchrones et les scans automatiques utilisent l’API Batch JSONL avec `custom_id` égal à la clé de variante. Les autres providers utilisent les appels synchrones, y compris pendant les scans automatiques. Les logs indiquent le nombre d’appels LLM et les tokens prompt, completion, total et cache par scan.
 
-Les filtres de disques sont générés avec des champs structurés et sont aussi déduits de la description si le LLM les omet. Pendant l’enrichissement, la progression indique l’offre en cours, par exemple **« Analyse LLM de l’offre 10 sur 15 »**.
+Les filtres de disques sont générés avec des champs structurés et sont aussi déduits de la description si le LLM les omet. Si la réponse LLM est vide ou illisible, l’application essaie d’extraire un JSON même avec du markdown, puis utilise un fallback déterministe pour les critères reconnaissables (par exemple « France SSD »). Les autres réponses invalides conservent une erreur détaillée et sont journalisées avec un extrait de la réponse.
+
+Pendant l’enrichissement, la progression indique l’offre en cours, par exemple **« Analyse LLM de l’offre 10 sur 15 »**.
 
 Référence du modèle Mistral : [Mistral 5 Flash](https://docs.mistral.ai/models/mistral-5-flash).
 

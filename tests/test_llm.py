@@ -90,7 +90,7 @@ class LLMTests(unittest.TestCase):
         self.assertEqual(filter.exclude_disk_types, ["SATA"])
         self.assertIn("hors SATA", filter.name)
 
-    def test_filter_generation_uses_low_reasoning_and_200_tokens(self):
+    def test_filter_generation_uses_low_reasoning_and_500_tokens(self):
         client = LLMClient({"LLM_API_KEY": "test"})
         captured = {}
 
@@ -101,8 +101,40 @@ class LLMTests(unittest.TestCase):
         client.chat = fake_chat
         client.generate_filter("serveurs en France")
 
-        self.assertEqual(captured["max_tokens"], 200)
+        self.assertEqual(captured["max_tokens"], 500)
         self.assertEqual(captured["reasoning_effort"], "low")
+
+    def test_generate_filter_extracts_json_from_markdown(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        client.chat = lambda system, user, **kwargs: (
+            '```json\n{"name":"France SSD","countries":["FR"],'
+            '"disk_types":["SSD"]}\n```'
+        )
+
+        filter = client.generate_filter("France SSD")
+
+        self.assertEqual(filter.name, "France SSD")
+        self.assertEqual(filter.countries, ["FR"])
+        self.assertEqual(filter.disk_types, ["SSD"])
+
+    def test_generate_filter_falls_back_for_empty_llm_response(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        client.chat = lambda system, user, **kwargs: ""
+
+        with self.assertLogs("scanovhweb.llm", level="WARNING") as logs:
+            filter = client.generate_filter("France SSD")
+
+        self.assertEqual(filter.name, "France SSD")
+        self.assertEqual(filter.countries, ["FR"])
+        self.assertEqual(filter.disk_types, ["SSD"])
+        self.assertTrue(any("Invalid LLM filter response" in entry for entry in logs.output))
+
+    def test_generate_filter_invalid_response_keeps_detail_when_fallback_is_unsafe(self):
+        client = LLMClient({"LLM_API_KEY": "test"})
+        client.chat = lambda system, user, **kwargs: "réponse non JSON"
+
+        with self.assertRaisesRegex(ValueError, "Réponse LLM invalide"):
+            client.generate_filter("Filtre sans critère reconnaissable")
 
     def test_default_model_is_flash_and_model_is_configurable(self):
         self.assertEqual(LLMClient({}).model, "mistral-5-flash")

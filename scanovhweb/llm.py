@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "mistral-5-flash"
 DEFAULT_REASONING_EFFORT = "high"
 ANALYSIS_MAX_TOKENS = 300
-FILTER_MAX_TOKENS = 200
+FILTER_MAX_TOKENS = 500
 PROMPT_CACHE_KEY = "scanovhweb-reference"
 
 
@@ -143,8 +144,22 @@ class LLMClient:
             with urlopen(request, timeout=self.timeout) as response:
                 return response.read()
         except HTTPError as exc:
-            raise LLMAPIError(exc.code, self._error_message(exc.read())) from exc
+            message = self._error_message(exc.read())
+            logger.warning(
+                "LLM HTTP error method=%s path=%s status=%s message=%s",
+                method,
+                path,
+                exc.code,
+                message,
+            )
+            raise LLMAPIError(exc.code, message) from exc
         except URLError as exc:
+            logger.warning(
+                "LLM connection error method=%s path=%s reason=%s",
+                method,
+                path,
+                exc.reason,
+            )
             raise LLMAPIError(None, f"LLM request failed: {exc.reason}") from exc
 
     def _request_json(
@@ -241,7 +256,20 @@ class LLMClient:
             prompt_cache_key=prompt_cache_key,
             temperature=temperature,
         )
-        data = self._chat_request(payload)
+        logger.debug(
+            "LLM chat request provider=%s model=%s max_tokens=%d reasoning=%s",
+            self.provider,
+            self.model,
+            max_tokens,
+            reasoning_effort,
+        )
+        try:
+            data = self._chat_request(payload)
+        except Exception:
+            logger.exception(
+                "LLM chat failed provider=%s model=%s", self.provider, self.model
+            )
+            raise
         self._record_usage(data.get("usage"))
         return self._content_text(data["choices"][0]["message"]["content"])
 
@@ -265,12 +293,59 @@ class LLMClient:
         return str(content or "").strip()
 
     @staticmethod
-    def _extract_json(content: str) -> dict:
-        start = content.find("{")
-        end = content.rfind("}")
-        if start < 0 or end < start:
-            raise ValueError("Réponse LLM invalide")
-        return json.loads(content[start : end + 1])
+    def _extract_json(content) -> dict:
+        if isinstance(content, dict):
+            return content
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Réponse LLM invalide : contenu vide")
+        decoder = json.JSONDecoder()
+        for index, character in enumerate(content):
+            if character != "{":
+                continue
+            try:
+                value, _ = decoder.raw_decode(content[index:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict):
+                return value
+        raise ValueError("Réponse LLM invalide : objet JSON introuvable")
+
+    @staticmethod
+    def _countries_from_description(description: str) -> list[str] | None:
+        patterns = (
+            (["FR"], r"\b(france|franç)"),
+            (["DE"], r"\b(allemagne|allemand|allemande)"),
+            (["GB"], r"\b(royaume[- ]uni|angleterre|britannique|uk|gb)\b"),
+            (["PL"], r"\b(pologne|polonais|polonaise)\b"),
+        )
+        for countries, pattern in patterns:
+            if re.search(pattern, description, re.IGNORECASE):
+                return countries
+        return None
+
+    def _fallback_filter(self, description: str) -> Filters | None:
+        description = description.strip()
+        if not description or re.search(r"€|\bRAM\b|\bGo\b", description, re.IGNORECASE):
+            return None
+        disk_types, exclude_disk_types = disk_types_from_description(description)
+        countries = self._countries_from_description(description)
+        has_country = countries is not None
+        if not disk_types and not exclude_disk_types and not has_country:
+            return None
+        cores_match = re.search(r"(\d+)\s*(?:c|cœur|coeur)", description, re.IGNORECASE)
+        threads_match = re.search(r"(\d+)\s*(?:t|threads?)\b", description, re.IGNORECASE)
+        return Filters(
+            id=uuid.uuid4().hex,
+            name=ensure_name_has_disk_criteria(
+                description, disk_types, exclude_disk_types
+            ),
+            countries=countries or ["FR"],
+            cores=int(cores_match.group(1)) if cores_match else None,
+            threads=int(threads_match.group(1)) if threads_match else None,
+            custom=True,
+            disk_types=disk_types,
+            exclude_disk_types=exclude_disk_types,
+        )
 
     def generate_filter(self, description: str) -> Filters:
         system_prompt = (
@@ -283,13 +358,36 @@ class LLMClient:
             "Le nom doit mentionner tous les critères demandés, notamment les types de disques. "
             "Réponds uniquement avec le JSON."
         )
+        logger.info(
+            "LLM filter generation requested provider=%s model=%s",
+            self.provider,
+            self.model,
+        )
         content = self.chat(
             system_prompt,
             description,
             max_tokens=FILTER_MAX_TOKENS,
             reasoning_effort="low",
         )
-        data = self._extract_json(content)
+        try:
+            data = self._extract_json(content)
+        except (TypeError, ValueError) as exc:
+            excerpt = content[:300] if isinstance(content, str) else repr(content)[:300]
+            logger.warning(
+                "Invalid LLM filter response provider=%s model=%s response=%r",
+                self.provider,
+                self.model,
+                excerpt,
+            )
+            fallback = self._fallback_filter(description)
+            if fallback is not None:
+                logger.info(
+                    "Using deterministic fallback for custom filter countries=%s disk_types=%s",
+                    fallback.countries,
+                    fallback.disk_types,
+                )
+                return fallback
+            raise ValueError(f"Réponse LLM invalide : {excerpt[:200]}") from exc
         countries = data.get("countries") or ["FR"]
         if isinstance(countries, str):
             countries = [countries]
@@ -319,7 +417,7 @@ class LLMClient:
         name = ensure_name_has_disk_criteria(
             str(data.get("name") or description), disk_types, exclude_disk_types
         )
-        return Filters(
+        filter = Filters(
             id=uuid.uuid4().hex,
             name=name,
             countries=countries,
@@ -331,6 +429,14 @@ class LLMClient:
             disk_types=disk_types,
             exclude_disk_types=exclude_disk_types,
         )
+        logger.info(
+            "LLM filter generated provider=%s model=%s countries=%s disk_types=%s",
+            self.provider,
+            self.model,
+            filter.countries,
+            filter.disk_types,
+        )
+        return filter
 
     @staticmethod
     def variant_prompts(

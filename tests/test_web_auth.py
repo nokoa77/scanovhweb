@@ -90,6 +90,7 @@ class WebAuthTests(unittest.TestCase):
 
         status, _, _ = self.request("GET", "/", headers={"Cookie": cookie})
         self.assertEqual(status, 302)
+
     def test_settings_handlers_persist_budget_schedule_and_filter_deletion(self):
         basic = base64.b64encode(b"admin:NASC").decode("ascii")
         headers = {
@@ -144,6 +145,29 @@ class WebAuthTests(unittest.TestCase):
         self.assertEqual(status, 303)
         self.assertEqual(self.server.store.custom_filters(), [])
         self.assertEqual(self.server.store.active_filter().id, "france_8_16")
+    def test_filter_generation_uses_fallback_for_empty_llm_response(self):
+        self.server.llm = LLMClient({"LLM_API_KEY": "test"})
+        self.server.llm.chat = lambda system, user, **kwargs: ""
+        basic = base64.b64encode(b"admin:NASC").decode("ascii")
+        headers = {
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+
+        status, response_headers, _ = self.request(
+            "POST",
+            "/filters/generate",
+            urlencode({"description": "France SSD"}),
+            headers,
+        )
+
+        self.assertEqual(status, 303)
+        self.assertEqual(response_headers["Location"], "/reglages")
+        filters = self.server.store.custom_filters()
+        self.assertEqual(len(filters), 1)
+        self.assertEqual(filters[0].name, "France SSD")
+        self.assertEqual(filters[0].disk_types, ["SSD"])
+        self.assertIsNone(self.server.store.last_error())
 
 
 if __name__ == "__main__":
