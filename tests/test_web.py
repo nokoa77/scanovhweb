@@ -154,7 +154,7 @@ class WebTests(unittest.TestCase):
             self.assertIn("Toutes les heures", dashboard)
             self.assertIn("@media(max-width:700px)", dashboard)
 
-    def test_dashboard_shows_history_and_default_filter(self):
+    def test_dashboard_shows_latest_scan_and_default_filter(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
             for scanned_at in ["first", "second"]:
@@ -175,7 +175,9 @@ class WebTests(unittest.TestCase):
             self.assertIn("France + 8c/16t", dashboard)
             self.assertIn("Tous les serveurs France", dashboard)
             self.assertIn('action="/filters/select"', dashboard)
-            self.assertLess(dashboard.index("second"), dashboard.index("first"))
+            results = dashboard.split('<section class="screen screen-resultats"', 1)[1]
+            self.assertIn("second", results)
+            self.assertNotIn("first", results)
 
     def test_scan_date_uses_paris_timezone_and_has_no_seconds(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -237,14 +239,18 @@ class WebTests(unittest.TestCase):
             dashboard = render_dashboard(store, manager, notifier)
 
             self.assertIn("ISO", dashboard)
-            self.assertIn("/scans/1", dashboard)
+            self.assertIn("/scans/0", dashboard)
+            results = dashboard.split('<section class="screen screen-resultats"', 1)[1]
+            self.assertIn("RISE-2", results)
+            self.assertNotIn("<strong>ISO</strong> —", results)
             archives = render_archives(store)
             self.assertIn("Archives des scans", archives)
             self.assertIn("/scans/0", archives)
+            self.assertIn("/scans/1", archives)
             detail = render_scan_detail(store, 1)
             self.assertIn("RISE-2", detail)
 
-    def test_homepage_limits_history_to_ten_scans(self):
+    def test_dashboard_only_shows_latest_scan_and_archives_keep_history(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
             for index in range(12):

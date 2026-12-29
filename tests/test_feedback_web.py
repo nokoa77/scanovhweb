@@ -47,7 +47,7 @@ class FeedbackWebTests(unittest.TestCase):
         }
         store.save_scan(report, {report["variants"][0]["key"]})
 
-    def test_archives_are_reverse_numbered_and_include_best_price(self):
+    def test_archives_are_reverse_order_with_chronological_numbering_and_best_price(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = self.make_store(temporary)
             self.save_scan(store, "first", price=100.0)
@@ -56,8 +56,10 @@ class FeedbackWebTests(unittest.TestCase):
             archives = render_archives(store)
 
             self.assertLess(archives.index("second"), archives.index("first"))
-            self.assertIn('<td data-label="#">1</td>', archives)
-            self.assertIn('<td data-label="#">2</td>', archives)
+            self.assertLess(
+                archives.index('<td data-label="#">2</td>'),
+                archives.index('<td data-label="#">1</td>'),
+            )
             self.assertIn("Meilleure offre", archives)
             self.assertIn("80,00 €", archives)
             self.assertIn('href="/scans/1"', archives)
@@ -79,8 +81,27 @@ class FeedbackWebTests(unittest.TestCase):
             self.assertIn("Voir les derniers résultats complets", home)
             self.assertIn('href="/scans/0"', home)
             self.assertNotIn('href="/scans/1"', home)
-            self.assertIn("<strong>ISO</strong> — 1 réponse(s)", results)
-            self.assertIn("77,99 € TTC/mois", results)
+            self.assertIn("Résultats — iso", results)
+            self.assertIn("RISE-2", results)
+            self.assertNotIn("<strong>ISO</strong> —", results)
+            self.assertIn("<strong>77,99 €</strong><small>TTC/mois</small>", results)
+
+    def test_navigation_icons_logout_and_scan_used_reminder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = self.make_store(temporary)
+            self.save_scan(store, "2026-01-01T10:00:00+00:00")
+            manager = ScanManager(store, client=None, notifier=EmailNotifier({}))
+
+            dashboard = render_dashboard(store, manager, EmailNotifier({}))
+
+            self.assertIn("Scan utilisé", dashboard)
+            self.assertIn("2026-01-01 11:00", dashboard)
+            self.assertIn("manuel", dashboard)
+            for icon in ("⌂", "▦", "◷", "⚙", "▤", "↪"):
+                self.assertIn(icon, dashboard)
+            self.assertIn('href="/archives"', dashboard)
+            self.assertIn("nav-logout", dashboard)
+            self.assertIn("#ff8a80", dashboard)
 
     def test_settings_include_budget_filters_and_second_schedule(self):
         with tempfile.TemporaryDirectory() as temporary:
