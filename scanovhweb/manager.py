@@ -130,7 +130,8 @@ class ScanManager:
         return (
             price is not None
             and reference.price_ttc > 0
-            and price > reference.price_ttc * (1 + cls.BUDGET_THRESHOLD)
+            and price
+            > reference.price_ttc * (1 + reference.budget_max_percent / 100)
         )
 
     @classmethod
@@ -138,9 +139,10 @@ class ScanManager:
         price = cls._value(variant, "price_ttc")
         percent = (price / reference.price_ttc - 1) * 100
         price_text = f"{price:.2f} € TTC/mois".replace(".", ",")
+        budget_text = f"{reference.budget_max_percent:g}".replace(".", ",")
         return (
             f"Cette variante à {price_text} ({percent:+.0f} %) "
-            "dépasse ton plafond de +75 % et n'est pas intéressante."
+            f"dépasse ton plafond de +{budget_text} % et n'est pas intéressante."
         )
 
     @classmethod
@@ -198,9 +200,10 @@ class ScanManager:
                 continue
 
             if self._value(variant, "price_ttc") is None or reference.price_ttc <= 0:
+                budget_text = f"{reference.budget_max_percent:g}".replace(".", ",")
                 variant.llm_analysis = (
                     "Prix de référence ou de variante inconnu : impossible "
-                    "d'évaluer le budget de +75 %."
+                    f"d'évaluer le budget de +{budget_text} %."
                 )
                 template_count += 1
                 continue
@@ -239,7 +242,7 @@ class ScanManager:
     ) -> list[str]:
         reference, cache, pending = self._plan_enrichment(variants, previous_report)
         warnings: list[str] = []
-        if auto and pending:
+        if auto and pending and getattr(self.llm, "supports_batch", True):
             try:
                 job = self.llm.create_variant_batch(
                     reference, [variant for variant, _ in pending]

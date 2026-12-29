@@ -13,6 +13,11 @@ class ReferenceConfig:
     cpu_frequency: str = "3,3-4,5"
     cpu_model: str = "Xeon-E 2136"
     price_ttc: float = 42.76
+    budget_max_percent: float = 75.0
+
+    def __post_init__(self) -> None:
+        if self.budget_max_percent < 0:
+            raise ValueError("Le budget maximal en pourcentage doit être positif ou nul")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReferenceConfig":
@@ -24,6 +29,7 @@ class ReferenceConfig:
             cpu_frequency=str(data.get("cpu_frequency", "3,3-4,5")),
             cpu_model=str(data.get("cpu_model", "Xeon-E 2136")),
             price_ttc=float(data.get("price_ttc", 42.76)),
+            budget_max_percent=float(data.get("budget_max_percent", 75.0)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,6 +92,11 @@ class ScanSchedule:
     end_hour: int = 18
     interval_hours: int = 3
     minute: int = 0
+    second_enabled: bool = False
+    second_start_hour: int = 17
+    second_end_hour: int = 23
+    second_interval_hours: int = 3
+    second_minute: int = 0
 
     def __post_init__(self) -> None:
         if not 0 <= self.start_hour <= 23:
@@ -98,6 +109,16 @@ class ScanSchedule:
             raise ValueError("L’intervalle doit être entre 1 et 24 heures")
         if not 0 <= self.minute <= 59:
             raise ValueError("La minute doit être entre 0 et 59")
+        if not 0 <= self.second_start_hour <= 23:
+            raise ValueError("L’heure de début du second passage doit être entre 0 et 23")
+        if not 0 <= self.second_end_hour <= 23:
+            raise ValueError("L’heure de fin du second passage doit être entre 0 et 23")
+        if self.second_start_hour > self.second_end_hour:
+            raise ValueError("L’heure de début du second passage doit précéder sa fin")
+        if not 1 <= self.second_interval_hours <= 24:
+            raise ValueError("L’intervalle du second passage doit être entre 1 et 24 heures")
+        if not 0 <= self.second_minute <= 59:
+            raise ValueError("La minute du second passage doit être entre 0 et 59")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ScanSchedule":
@@ -107,10 +128,24 @@ class ScanSchedule:
             end_hour=int(data.get("end_hour", 18)),
             interval_hours=int(data.get("interval_hours", 3)),
             minute=int(data.get("minute", 0)),
+            second_enabled=bool(data.get("second_enabled", False)),
+            second_start_hour=int(data.get("second_start_hour", 17)),
+            second_end_hour=int(data.get("second_end_hour", 23)),
+            second_interval_hours=int(data.get("second_interval_hours", 3)),
+            second_minute=int(data.get("second_minute", 0)),
         )
 
     def hours(self) -> set[int]:
         return set(range(self.start_hour, self.end_hour + 1, self.interval_hours))
+
+    def second_hours(self) -> set[int]:
+        return set(
+            range(
+                self.second_start_hour,
+                self.second_end_hour + 1,
+                self.second_interval_hours,
+            )
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

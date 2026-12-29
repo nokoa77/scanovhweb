@@ -31,9 +31,23 @@ class LLMAPIError(RuntimeError):
 class LLMClient:
     def __init__(self, env=None):
         env = env if env is not None else os.environ
+        provider = str(env.get("LLM_PROVIDER", "mistral") or "mistral").strip().lower()
+        provider_aliases = {
+            "mistral": "mistral",
+            "mistral-ai": "mistral",
+            "openai": "openai-compatible",
+            "openai-compatible": "openai-compatible",
+            "local": "openai-compatible",
+            "local-openai": "openai-compatible",
+        }
+        if provider not in provider_aliases:
+            raise ValueError(f"LLM_PROVIDER non pris en charge : {provider}")
+        self.provider = provider_aliases[provider]
+        self.is_mistral = self.provider == "mistral"
         self.api_key = env.get("LLM_API_KEY", "")
-        self.base_url = env.get("LLM_BASE_URL", "https://api.mistral.ai/v1").rstrip("/")
-        self.model = env.get("MISTRAL_MODEL") or DEFAULT_MODEL
+        default_base_url = "https://api.mistral.ai/v1" if self.is_mistral else ""
+        self.base_url = (env.get("LLM_BASE_URL") or default_base_url).rstrip("/")
+        self.model = env.get("LLM_MODEL") or env.get("MISTRAL_MODEL") or DEFAULT_MODEL
         self.default_reasoning_effort = env.get(
             "LLM_REASONING_EFFORT", DEFAULT_REASONING_EFFORT
         )
@@ -43,7 +57,20 @@ class LLMClient:
 
     @property
     def enabled(self) -> bool:
-        return bool(self.api_key)
+        return bool(
+            self.base_url and self.model and (self.api_key or not self.is_mistral)
+        )
+
+    @property
+    def supports_batch(self) -> bool:
+        return self.is_mistral
+
+    def _configuration_error(self) -> RuntimeError:
+        if self.is_mistral and not self.api_key:
+            return RuntimeError("LLM_API_KEY manquant dans .env")
+        return RuntimeError(
+            "LLM non configuré : renseignez LLM_PROVIDER, LLM_BASE_URL et LLM_MODEL"
+        )
 
     def reset_usage(self) -> None:
         self._usage = {
@@ -98,8 +125,10 @@ class LLMClient:
         headers: dict[str, str] | None = None,
     ) -> bytes:
         if not self.enabled:
-            raise RuntimeError("LLM_API_KEY manquant dans .env")
-        request_headers = {"Authorization": f"Bearer {self.api_key}"}
+            raise self._configuration_error()
+        request_headers = {}
+        if self.api_key:
+            request_headers["Authorization"] = f"Bearer {self.api_key}"
         if headers:
             request_headers.update(headers)
         if data is not None and "Content-Type" not in request_headers:
@@ -137,19 +166,24 @@ class LLMClient:
         try:
             return self._request_json("POST", "/chat/completions", payload)
         except LLMAPIError as exc:
-            if (
-                allow_fallback
-                and exc.status == 400
-                and "reasoning_effort" in payload
-                and self._is_reasoning_error(exc)
-            ):
-                logger.warning(
-                    "reasoning_effort refusé par le modèle %s ; nouvelle tentative sans ce paramètre",
-                    self.model,
-                )
+            if allow_fallback and exc.status == 400:
                 retry_payload = dict(payload)
-                retry_payload.pop("reasoning_effort", None)
-                return self._chat_request(retry_payload, allow_fallback=False)
+                message = str(exc).lower()
+                if "temperature" in retry_payload and "temperature" in message:
+                    logger.warning(
+                        "temperature refusée par le modèle %s ; nouvelle tentative sans ce paramètre",
+                        self.model,
+                    )
+                    retry_payload.pop("temperature", None)
+                    return self._chat_request(retry_payload, allow_fallback=True)
+                if "reasoning_effort" in retry_payload and self._is_reasoning_error(exc):
+                    logger.warning(
+                        "reasoning_effort refusé par le modèle %s ; nouvelle tentative sans ce paramètre",
+                        self.model,
+                    )
+                    retry_payload.pop("reasoning_effort", None)
+                    retry_payload.pop("temperature", None)
+                    return self._chat_request(retry_payload, allow_fallback=False)
             raise
 
     def _build_chat_payload(
@@ -168,13 +202,17 @@ class LLMClient:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        if reasoning_effort is not None:
-            payload["reasoning_effort"] = reasoning_effort
-        if prompt_cache_key:
-            payload["prompt_cache_key"] = prompt_cache_key
+        if self.is_mistral:
+            if reasoning_effort is not None:
+                payload["reasoning_effort"] = reasoning_effort
+            else:
+                payload["temperature"] = temperature
+            if prompt_cache_key:
+                payload["prompt_cache_key"] = prompt_cache_key
+        else:
+            payload["temperature"] = temperature
         return payload
 
     def chat(
@@ -188,10 +226,13 @@ class LLMClient:
         temperature: float = 0.2,
     ) -> str:
         if not self.enabled:
-            raise RuntimeError("LLM_API_KEY manquant dans .env")
+            raise self._configuration_error()
         self._usage["calls"] += 1
-        if reasoning_effort is None:
+        if self.is_mistral and reasoning_effort is None:
             reasoning_effort = self.default_reasoning_effort
+        elif not self.is_mistral:
+            reasoning_effort = None
+            prompt_cache_key = None
         payload = self._build_chat_payload(
             system_prompt,
             user_prompt,
@@ -308,6 +349,7 @@ class LLMClient:
             delta_text = "inconnu"
             delta_percent_text = "inconnu"
 
+        budget_text = f"{reference.budget_max_percent:g}".replace(".", ",")
         user_prompt = f"""Configuration de référence :
 - {reference.cores} cœurs / {reference.threads} threads
 - {reference.ram_gb} Go de RAM
@@ -326,7 +368,7 @@ Variante OVHcloud :
 Préferences de l'utilisateur : il veut surtout augmenter la RAM et le stockage,
 accepter un peu moins de fréquence CPU.
 Budget mensuel par rapport à la référence : +30 % est acceptable, +50 % est limite,
-au-delà de +75 % c'est trop cher. Variation de cette variante : {delta_percent_text}.
+au-delà de +{budget_text} % c'est trop cher. Variation de cette variante : {delta_percent_text}.
 
 Réponds en français en une phrase courte qui résume si cette variante est intéressante,
 en mentionnant le prix et les bénéfices."""
@@ -369,7 +411,9 @@ en mentionnant le prix et les bénéfices."""
 
     def create_batch(self, requests: list[tuple[str, str, str]]) -> dict:
         if not self.enabled:
-            raise RuntimeError("LLM_API_KEY manquant dans .env")
+            raise self._configuration_error()
+        if not self.supports_batch:
+            raise RuntimeError("L’API Batch est réservée au provider Mistral")
         if not requests:
             raise ValueError("Aucun appel à ajouter au batch")
         self._usage["calls"] += len(requests)
@@ -384,6 +428,7 @@ en mentionnant le prix et les bénéfices."""
                     reasoning_effort=None if retry_without_reasoning else "low",
                     prompt_cache_key=PROMPT_CACHE_KEY,
                 )
+                payload.pop("temperature", None)
                 lines.append(
                     json.dumps(
                         {"custom_id": custom_id, "body": payload},

@@ -21,6 +21,7 @@ class StateStore:
             data.setdefault("active_filter_id", "france_8_16")
             data.setdefault("llm_analysis_cache", {})
             data.setdefault("scan_schedule", ScanSchedule().to_dict())
+            data.setdefault("last_auto_scan_second", None)
             return data
         return {
             "reference": ReferenceConfig().to_dict(),
@@ -35,6 +36,7 @@ class StateStore:
             "active_filter_id": "france_8_16",
             "llm_analysis_cache": {},
             "scan_schedule": ScanSchedule().to_dict(),
+            "last_auto_scan_second": None,
         }
 
     def _write(self) -> None:
@@ -74,6 +76,16 @@ class StateStore:
                 raise ValueError("5 filtres personnalisés maximum")
             filters[:] = [item for item in filters if item.get("id") != filter.id]
             filters.append(filter.to_dict())
+            self._write()
+
+    def delete_custom_filter(self, filter_id: str) -> None:
+        with self._lock:
+            filters = self.data.setdefault("custom_filters", [])
+            if not any(item.get("id") == filter_id for item in filters):
+                raise ValueError("Filtre personnalisé introuvable")
+            filters[:] = [item for item in filters if item.get("id") != filter_id]
+            if self.data.get("active_filter_id") == filter_id:
+                self.data["active_filter_id"] = "france_8_16"
             self._write()
 
     def active_filter(self) -> Filters:
@@ -121,6 +133,15 @@ class StateStore:
     def set_last_auto_scan(self, value: str) -> None:
         with self._lock:
             self.data["last_auto_scan"] = value
+            self._write()
+
+    def last_auto_scan_second(self) -> str | None:
+        with self._lock:
+            return self.data.get("last_auto_scan_second")
+
+    def set_last_auto_scan_second(self, value: str) -> None:
+        with self._lock:
+            self.data["last_auto_scan_second"] = value
             self._write()
 
     def scan_schedule(self) -> ScanSchedule:
