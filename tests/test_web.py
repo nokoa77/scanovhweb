@@ -119,7 +119,7 @@ class WebTests(unittest.TestCase):
 
             self.assertIn('class="bottom-nav"', home)
             self.assertIn('href="/resultats"', home)
-            self.assertIn('href="/planification"', home)
+            self.assertIn('href="/reglages#planification"', home)
             self.assertIn('href="/reglages"', home)
             self.assertIn("Meilleure affaire", home)
             self.assertIn("Peu cher", home)

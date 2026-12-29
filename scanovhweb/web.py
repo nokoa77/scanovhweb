@@ -6,12 +6,15 @@ import json
 import logging
 import secrets
 import time
+import uuid
 from datetime import datetime
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs
 
+from .criteria import optional_float
+from .disks import normalize_disk_types
 from .llm import LLMClient
 from .manager import ScanManager
 from .models import Filters, ReferenceConfig, ScanSchedule, variant_price_sort_key
@@ -23,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 PAGE_CSS = """
 :root{--ink:#17233c;--muted:#667085;--primary:#5b5bd6;--primary-dark:#4343a6;--accent:#0e9f8a;--accent-soft:#e6f7f3;--danger:#c4320a;--warning:#8a5a00;--bg:#f4f6fb;--card:#fff;--line:#e4e7ec;--soft:#f8f9fc}
-*{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.5}main{max-width:1400px;margin:auto;padding:1.5rem}a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline}.app-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.25rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;font-weight:700;color:var(--primary);margin:0 0 .25rem}h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;margin:.2rem 0 .5rem;color:var(--ink)}h2{font-size:1.15rem;margin:0 0 .75rem}.header-meta,.muted,small,.help{color:var(--muted)}.status-pill{display:inline-flex;align-items:center;gap:.4rem;background:var(--accent-soft);color:#087b6c;padding:.4rem .7rem;border-radius:999px;font-size:.8rem;font-weight:700;white-space:nowrap}.status-pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}.top-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem}.top-nav a{padding:.45rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:white;font-weight:600}.card{background:var(--card);padding:1.25rem;margin:1rem 0;border:1px solid var(--line);border-radius:1rem;box-shadow:0 4px 16px #17233c08}.card-header{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start}.card-header p{margin:.2rem 0 0}.hero{background:linear-gradient(135deg,#17233c,#343a78);color:white;border:0}.hero h2,.hero p{color:white}.hero .muted{color:#d9def5}.hero .status-pill{background:#ffffff20;color:white}.hero .status-pill::before{background:#6ee7d0}.hero button{background:white;color:var(--ink);border-color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1rem}.settings-grid .card{margin:0}label{display:block;font-size:.88rem;font-weight:600}input,select{width:100%;padding:.65rem .7rem;margin-top:.3rem;border:1px solid #cfd4df;border-radius:.55rem;background:white;color:var(--ink);font:inherit}input:focus,select:focus{outline:3px solid #5b5bd622;border-color:var(--primary)}.check{display:flex;align-items:center;gap:.55rem;font-weight:600}.check input{width:auto;margin:0;accent-color:var(--primary)}button,.button{display:inline-block;padding:.65rem 1rem;margin-top:.8rem;cursor:pointer;background:var(--primary);color:white;border:1px solid var(--primary);border-radius:.6rem;font-weight:700}button:hover{background:var(--primary-dark)}button.secondary{background:white;color:var(--primary)}button:disabled{opacity:.55;cursor:not-allowed}.help{font-size:.82rem;margin:.65rem 0}.error{color:var(--danger);background:#fff1f0;padding:.75rem;border-radius:.6rem}.warning{color:var(--warning)}small{color:var(--muted)}.badge{display:inline-block;padding:.15rem .45rem;border-radius:.4rem;background:#eef0ff;color:var(--primary);font-size:.75rem;font-weight:700}.badge.new{background:#fff4cc;color:#8a5a00}.iso{background:#f0fdf9;border-color:#b7e7dc}.schedule-summary{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}.schedule-summary span{background:var(--soft);border:1px solid var(--line);padding:.35rem .55rem;border-radius:.5rem;font-size:.85rem}.hero .schedule-summary span{background:#ffffff12;border-color:#ffffff30;color:white}.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:.75rem}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.7rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef0ff;color:var(--ink);font-size:.8rem}tr.new{background:#fff9e6}tbody tr:last-child td{border-bottom:0}@media(max-width:700px){main{padding:1rem}.app-header{display:block}.status-pill{margin-top:.75rem}.card{padding:1rem;border-radius:.8rem}.settings-grid{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.table-wrap{border:0;overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tr{margin-bottom:1rem;border:1px solid var(--line);border-radius:.75rem;overflow:hidden;background:white}td{display:flex;justify-content:space-between;gap:1rem;padding:.55rem .7rem;border-bottom:1px solid var(--line)}td:last-child{border-bottom:0}td::before{content:attr(data-label);font-weight:700;color:var(--muted);flex:0 0 42%}td>*{min-width:0}th,td{font-size:.9rem}.top-nav a{flex:1;text-align:center}}
+*{box-sizing:border-box}body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.5}main{max-width:1400px;margin:auto;padding:1.5rem}a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline}.app-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;margin-bottom:1.25rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;font-weight:700;color:var(--primary);margin:0 0 .25rem}h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;margin:.2rem 0 .5rem;color:var(--ink)}h2{font-size:1.15rem;margin:0 0 .75rem}.header-meta,.muted,small,.help{color:var(--muted)}.status-pill{display:inline-flex;align-items:center;gap:.4rem;background:var(--accent-soft);color:#087b6c;padding:.4rem .7rem;border-radius:999px;font-size:.8rem;font-weight:700;white-space:nowrap}.status-pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}.top-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem}.top-nav a{padding:.45rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:white;font-weight:600}.card{background:var(--card);padding:1.25rem;margin:1rem 0;border:1px solid var(--line);border-radius:1rem;box-shadow:0 4px 16px #17233c08}.card-header{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start}.card-header p{margin:.2rem 0 0}.hero{background:linear-gradient(135deg,#17233c,#343a78);color:white;border:0}.hero h2,.hero p{color:white}.hero .muted{color:#d9def5}.hero .status-pill{background:#ffffff20;color:white}.hero .status-pill::before{background:#6ee7d0}.hero button{background:white;color:var(--ink);border-color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem}.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1rem}.settings-grid .card{margin:0}.settings-wide{grid-column:1/-1}.preference-note{background:#eef0ff;border-radius:.65rem;padding:.7rem}.filter-note{background:#fff4cc;border-radius:.65rem;padding:.7rem}label{display:block;font-size:.88rem;font-weight:600}input,select,textarea{width:100%;padding:.65rem .7rem;margin-top:.3rem;border:1px solid #cfd4df;border-radius:.55rem;background:white;color:var(--ink);font:inherit}input:focus,select:focus,textarea:focus{outline:3px solid #5b5bd622;border-color:var(--primary)}.check{display:flex;align-items:center;gap:.55rem;font-weight:600}.check input{width:auto;margin:0;accent-color:var(--primary)}button,.button{display:inline-block;padding:.65rem 1rem;margin-top:.8rem;cursor:pointer;background:var(--primary);color:white;border:1px solid var(--primary);border-radius:.6rem;font-weight:700}button:hover{background:var(--primary-dark)}button.secondary{background:white;color:var(--primary)}button:disabled{opacity:.55;cursor:not-allowed}.help{font-size:.82rem;margin:.65rem 0}.error{color:var(--danger);background:#fff1f0;padding:.75rem;border-radius:.6rem}.warning{color:var(--warning)}small{color:var(--muted)}.badge{display:inline-block;padding:.15rem .45rem;border-radius:.4rem;background:#eef0ff;color:var(--primary);font-size:.75rem;font-weight:700}.badge.new{background:#fff4cc;color:#8a5a00}.iso{background:#f0fdf9;border-color:#b7e7dc}.schedule-summary{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}.schedule-summary span{background:var(--soft);border:1px solid var(--line);padding:.35rem .55rem;border-radius:.5rem;font-size:.85rem}.hero .schedule-summary span{background:#ffffff12;border-color:#ffffff30;color:white}.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:.75rem}table{border-collapse:collapse;width:100%;background:white}th,td{padding:.7rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef0ff;color:var(--ink);font-size:.8rem}tr.new{background:#fff9e6}tbody tr:last-child td{border-bottom:0}@media(max-width:700px){main{padding:1rem}.app-header{display:block}.status-pill{margin-top:.75rem}.card{padding:1rem;border-radius:.8rem}.settings-grid{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.table-wrap{border:0;overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tr{margin-bottom:1rem;border:1px solid var(--line);border-radius:.75rem;overflow:hidden;background:white}td{display:flex;justify-content:space-between;gap:1rem;padding:.55rem .7rem;border-bottom:1px solid var(--line)}td:last-child{border-bottom:0}td::before{content:attr(data-label);font-weight:700;color:var(--muted);flex:0 0 42%}td>*{min-width:0}th,td{font-size:.9rem}.top-nav a{flex:1;text-align:center}}
 """
 
 PAGE_CSS += """
@@ -104,6 +107,37 @@ def _format_scan_date(value: str) -> str:
 
 def _source(report: dict) -> str:
     return "automatique" if report.get("auto") else "manuel"
+
+
+def _filter_summary(filter: Filters) -> str:
+    parts = []
+    if filter.countries:
+        parts.append("pays " + "/".join(filter.countries))
+    if filter.cores is not None or filter.threads is not None:
+        parts.append(f"{filter.cores or '—'} c / {filter.threads or '—'} t")
+    if filter.min_cpu_frequency_ghz is not None or filter.max_cpu_frequency_ghz is not None:
+        minimum = filter.min_cpu_frequency_ghz
+        maximum = filter.max_cpu_frequency_ghz
+        parts.append(
+            f"CPU {minimum if minimum is not None else '—'}–{maximum if maximum is not None else '—'} GHz"
+        )
+    if filter.min_ram_gb is not None or filter.max_ram_gb is not None:
+        minimum = filter.min_ram_gb
+        maximum = filter.max_ram_gb
+        parts.append(
+            f"RAM {minimum if minimum is not None else '—'}–{maximum if maximum is not None else '—'} Go"
+        )
+    if filter.max_installation_ttc is not None:
+        parts.append(f"installation ≤ {filter.max_installation_ttc:g} € TTC")
+    if filter.max_recurring_price_ttc is not None:
+        parts.append(f"loyer ≤ {filter.max_recurring_price_ttc:g} € TTC/mois")
+    if filter.max_price_ttc is not None:
+        parts.append(f"prix de base ≤ {filter.max_price_ttc:g} € TTC")
+    if filter.disk_types:
+        parts.append("disques " + "/".join(filter.disk_types))
+    if filter.exclude_disk_types:
+        parts.append("hors " + "/".join(filter.exclude_disk_types))
+    return " · ".join(parts) if parts else "Tous les serveurs"
 
 
 def _selected(condition: bool) -> str:
@@ -252,7 +286,7 @@ def _navigation_links() -> list[tuple[str, str, str, str]]:
     return [
         ("/", "accueil", "⌂", "Accueil"),
         ("/resultats", "resultats", "▦", "Résultats"),
-        ("/planification", "planification", "◷", "Planification"),
+        ("/reglages#planification", "planification", "◷", "Planification"),
         ("/reglages", "reglages", "⚙", "Réglages"),
         ("/archives", "archives", "▤", "Archives"),
         ("/logout", "logout", "↪", "Déconnexion"),
@@ -446,7 +480,6 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     disabled = "disabled" if manager.scanning else ""
     home_class = "screen screen-accueil" + (" active" if active == "accueil" else "")
     results_class = "screen screen-resultats" + (" active" if active == "resultats" else "")
-    schedule_class = "screen screen-planification" + (" active" if active == "planification" else "")
     settings_class = "screen screen-reglages" + (" active" if active == "reglages" else "")
 
     parts = [
@@ -482,35 +515,6 @@ Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_
     )
     parts.append(_render_home_highlights(latest_report, reference, latest_full_index))
     parts.append("</section>")
-    parts.append(f'<section class="{schedule_class}">')
-    parts.append(
-        f"""<section class="card" id="planification">
-<div class="card-header"><div><p class="eyebrow">Automatisation</p><h2>Planification des scans</h2><p class="muted">Définis une plage horaire et un intervalle.</p></div></div>
-<form method="post" action="/schedule">
-<fieldset><legend>Premier passage</legend>
-<label class="check"><input type="checkbox" name="enabled" {schedule_checked}> Activer ce passage</label>
-<div class="grid">
-<label>Heure de début <input type="number" name="start_hour" min="0" max="23" value="{schedule.start_hour}" required></label>
-<label>Heure de fin <input type="number" name="end_hour" min="0" max="23" value="{schedule.end_hour}" required></label>
-<label>Toutes les (heures) <input type="number" name="interval_hours" min="1" max="24" value="{schedule.interval_hours}" required></label>
-<label>Minute <input type="number" name="minute" min="0" max="59" value="{schedule.minute}" required></label>
-</div>
-</fieldset>
-<fieldset><legend>Second passage (optionnel)</legend>
-<label class="check"><input type="checkbox" name="second_enabled" {second_schedule_checked}> Activer un second créneau indépendant</label>
-<div class="grid">
-<label>Heure de début <input type="number" name="second_start_hour" min="0" max="23" value="{schedule.second_start_hour}" required></label>
-<label>Heure de fin <input type="number" name="second_end_hour" min="0" max="23" value="{schedule.second_end_hour}" required></label>
-<label>Toutes les (heures) <input type="number" name="second_interval_hours" min="1" max="24" value="{schedule.second_interval_hours}" required></label>
-<label>Minute <input type="number" name="second_minute" min="0" max="59" value="{schedule.second_minute}" required></label>
-</div>
-</fieldset>
-<p class="help">Les deux passages fonctionnent indépendamment et se complètent. Exemple : début 0h, fin 23h, intervalle 1 h et minute 32 pour des scans à 00:32, 01:32, etc.</p>
-<button type="submit">Enregistrer la planification</button>
-</form>
-</section>"""
-    )
-
     default_filters = [
         ("france_8_16", "défaut1", "France + 8c/16t"),
         ("france_all", "défaut2", "Tous les serveurs France"),
@@ -536,12 +540,11 @@ Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_
     )
     llm_status = "activé" if llm and llm.enabled else "désactivé"
 
-    parts.append("</section>")
     parts.append(f'<section class="{settings_class}">')
     parts.append('<div class="settings-grid">')
     parts.append(
         f"""<section class="card">
-<p class="eyebrow">Configuration</p><h2>Serveur de référence</h2>
+<p class="eyebrow">Configuration</p><h2>Serveur de référence et préférences</h2>
 <form method="post" action="/reference">
 <div class="grid">
 <label>Cœurs <input type="number" name="cores" value="{reference.cores}" required></label>
@@ -550,18 +553,26 @@ Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_
 <label>Disques <input name="disks" value="{_escape(reference.disks)}" required></label>
 <label>Fréquence CPU <input name="cpu_frequency" value="{_escape(reference.cpu_frequency)}" required></label>
 <label>Modèle CPU <input name="cpu_model" value="{_escape(reference.cpu_model)}" required></label>
-<label>Prix TTC (€) <input name="price_ttc" value="{reference.price_ttc}" required></label>
-<label>Budget max (% d’écart à la référence) <input type="number" name="budget_max_percent" min="0" step="0.1" value="{reference.budget_max_percent:g}" required></label>
+<label>Loyer récurrent TTC (€) <input type="number" name="price_ttc" min="0" step="0.01" value="{reference.price_ttc}" required></label>
+<label>Installation HT (€) <input type="number" name="installation_ht" min="0" step="0.01" value="{'' if reference.installation_ht is None else reference.installation_ht}"></label>
+<label>Installation TTC (€) <input type="number" name="installation_ttc" min="0" step="0.01" value="{'' if reference.installation_ttc is None else reference.installation_ttc}"></label>
 </div>
-<p class="help">Valeur par défaut : +75 %. Les variantes au-delà de ce plafond reçoivent une analyse par template, sans appel LLM.</p>
-<button type="submit">Enregistrer la référence</button>
+<fieldset>
+<legend>Préférences de serveur — souhait indicatif</legend>
+<label for="server-preferences">Serveur idéal que tu aimerais louer</label>
+<textarea id="server-preferences" name="server_preferences" rows="5" placeholder="Ex. : je privilégie un CPU d’au moins 4 GHz, 64 Go de RAM, un loyer proche ou inférieur à la référence et des frais d’installation limités.">{_escape(reference.server_preferences)}</textarea>
+<p class="help preference-note"><strong>Indicatif, non éliminatoire :</strong> décris en langage naturel tes souhaits de CPU, de frais d’installation, de loyer récurrent et de RAM, avec ou sans comparaison au serveur de référence. Ce texte sert uniquement au LLM pour estimer si les offres correspondent peu, moyennement ou beaucoup à ton souhait ; il ne supprime aucune offre.</p>
+</fieldset>
+<button type="submit">Enregistrer la référence et les préférences</button>
 </form>
 </section>"""
     )
     parts.append(
         f"""<section class="card">
-<p class="eyebrow">Configuration</p><h2>Filtres</h2>
+<p class="eyebrow">Configuration</p><h2>Filtres d’offres — éliminatoires</h2>
+<p class="help filter-note"><strong>Filtre éliminatoire :</strong> les offres qui ne respectent pas ce filtre sont retirées du scan. C’est distinct des préférences de serveur indicatives ci-dessus.</p>
 <p>Filtre actif : <strong>{_escape(active_filter_label)}</strong></p>
+<p class="help">Critères appliqués : {_escape(_filter_summary(active_filter))}</p>
 <form method="post" action="/filters/select">
 <label>Sélectionner un filtre <select name="filter_id">{''.join(options)}</select></label>
 <button type="submit">Appliquer le filtre</button>
@@ -569,11 +580,58 @@ Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_
 <details class="offer-details"><summary>Filtres personnalisés ({len(custom_filters)}/5)</summary>
 {('<ul class="filter-list">' + custom_filter_items + '</ul>') if custom_filters else '<p class="help">Aucun filtre personnalisé.</p>'}
 </details>
+<details class="offer-details"><summary>Créer un filtre manuellement</summary>
+<form method="post" action="/filters/create">
+<div class="grid">
+<label>Nom <input name="name" value="Filtre personnalisé" required></label>
+<label>Pays (codes séparés par des virgules) <input name="countries" value="FR"></label>
+<label>Cœurs (exact) <input type="number" name="cores" min="1"></label>
+<label>Threads (exact) <input type="number" name="threads" min="1"></label>
+<label>CPU min (GHz) <input type="number" name="min_cpu_frequency_ghz" min="0" step="0.1"></label>
+<label>CPU max (GHz) <input type="number" name="max_cpu_frequency_ghz" min="0" step="0.1"></label>
+<label>RAM min (Go) <input type="number" name="min_ram_gb" min="0" step="0.5"></label>
+<label>RAM max (Go) <input type="number" name="max_ram_gb" min="0" step="0.5"></label>
+<label>Installation max TTC (€) <input type="number" name="max_installation_ttc" min="0" step="0.01"></label>
+<label>Loyer récurrent max TTC (€) <input type="number" name="max_recurring_price_ttc" min="0" step="0.01"></label>
+<label>Types de disques <input name="disk_types" placeholder="SSD, NVME"></label>
+<label>Types exclus <input name="exclude_disk_types" placeholder="SATA"></label>
+</div>
+<p class="help">Laisser un champ vide pour ne pas l’appliquer. Les filtres CPU et RAM acceptent des bornes min/max ; la plage CPU est comparée à la plage annoncée par OVH.</p>
+<button type="submit">Créer et appliquer le filtre</button>
+</form>
+</details>
 <form method="post" action="/filters/generate">
-<label>Description du filtre <input name="description" placeholder="ex : sélectionne les serveurs en Allemagne" required></label>
+<label>Description du filtre éliminatoire <input name="description" placeholder="Ex. : France, SSD/NVMe, RAM ≥ 64 Go, CPU ≥ 4 GHz, installation ≤ 100 €, loyer récurrent ≤ 80 €" required></label>
 <button type="submit">Générer avec le LLM</button>
 </form>
-<p class="help">{len(custom_filters)}/5 filtres personnalisés. LLM : {llm_status}.</p>
+<p class="help">{len(custom_filters)}/5 filtres personnalisés. LLM : {llm_status}. Le LLM transforme cette description en filtre éliminatoire, sans modifier tes préférences.</p>
+</section>"""
+    )
+    parts.append(
+        f"""<section class="card settings-wide" id="planification">
+<div class="card-header"><div><p class="eyebrow">Automatisation</p><h2>Planification des scans</h2><p class="muted">Définis une plage horaire et un intervalle.</p></div></div>
+<form method="post" action="/schedule">
+<fieldset><legend>Premier passage</legend>
+<label class="check"><input type="checkbox" name="enabled" {schedule_checked}> Activer ce passage</label>
+<div class="grid">
+<label>Heure de début <input type="number" name="start_hour" min="0" max="23" value="{schedule.start_hour}" required></label>
+<label>Heure de fin <input type="number" name="end_hour" min="0" max="23" value="{schedule.end_hour}" required></label>
+<label>Toutes les (heures) <input type="number" name="interval_hours" min="1" max="24" value="{schedule.interval_hours}" required></label>
+<label>Minute <input type="number" name="minute" min="0" max="59" value="{schedule.minute}" required></label>
+</div>
+</fieldset>
+<fieldset><legend>Second passage (optionnel)</legend>
+<label class="check"><input type="checkbox" name="second_enabled" {second_schedule_checked}> Activer un second créneau indépendant</label>
+<div class="grid">
+<label>Heure de début <input type="number" name="second_start_hour" min="0" max="23" value="{schedule.second_start_hour}" required></label>
+<label>Heure de fin <input type="number" name="second_end_hour" min="0" max="23" value="{schedule.second_end_hour}" required></label>
+<label>Toutes les (heures) <input type="number" name="second_interval_hours" min="1" max="24" value="{schedule.second_interval_hours}" required></label>
+<label>Minute <input type="number" name="second_minute" min="0" max="59" value="{schedule.second_minute}" required></label>
+</div>
+</fieldset>
+<p class="help">Les deux passages fonctionnent indépendamment et se complètent. Exemple : début 0h, fin 23h, intervalle 1 h et minute 32 pour des scans à 00:32, 01:32, etc.</p>
+<button type="submit">Enregistrer la planification</button>
+</form>
 </section>"""
     )
     parts.append('</div>')
@@ -750,11 +808,12 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                 self._html(render_scan_detail(self.server.store, index))
             except (ValueError, IndexError):
                 self.send_error(404)
-        elif path in {"/", "/resultats", "/planification", "/reglages"}:
+        elif path == "/planification":
+            self._redirect()
+        elif path in {"/", "/resultats", "/reglages"}:
             active = {
                 "/": "accueil",
                 "/resultats": "resultats",
-                "/planification": "planification",
                 "/reglages": "reglages",
             }[path]
             content = render_dashboard(
@@ -793,9 +852,19 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
                     price_ttc=float(
                         form.get("price_ttc", [str(current.price_ttc)])[0].replace(",", ".")
                     ),
-                    budget_max_percent=float(
-                        form.get("budget_max_percent", [str(current.budget_max_percent)])[0].replace(",", ".")
+                    installation_ht=(
+                        optional_float(form["installation_ht"][0])
+                        if "installation_ht" in form
+                        else current.installation_ht
                     ),
+                    installation_ttc=(
+                        optional_float(form["installation_ttc"][0])
+                        if "installation_ttc" in form
+                        else current.installation_ttc
+                    ),
+                    server_preferences=form.get(
+                        "server_preferences", [current.server_preferences]
+                    )[0],
                 )
                 self.server.store.save_reference(reference)
                 self.server.store.set_error(None)
@@ -854,6 +923,53 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.server.store.set_error(str(exc))
             self._redirect()
+        elif path == "/filters/create":
+            try:
+                def optional_int(key: str) -> int | None:
+                    value = form.get(key, [""])[0].strip()
+                    return int(value) if value else None
+
+                def optional_number(key: str) -> float | None:
+                    return optional_float(form.get(key, [""])[0])
+
+                countries = [
+                    country.strip().upper()
+                    for country in form.get("countries", [""])[0].split(",")
+                    if country.strip()
+                ]
+                filter = Filters(
+                    id=uuid.uuid4().hex,
+                    name=form.get("name", ["Filtre personnalisé"])[0]
+                    or "Filtre personnalisé",
+                    countries=countries,
+                    cores=optional_int("cores"),
+                    threads=optional_int("threads"),
+                    min_cpu_frequency_ghz=optional_number(
+                        "min_cpu_frequency_ghz"
+                    ),
+                    max_cpu_frequency_ghz=optional_number(
+                        "max_cpu_frequency_ghz"
+                    ),
+                    min_ram_gb=optional_number("min_ram_gb"),
+                    max_ram_gb=optional_number("max_ram_gb"),
+                    max_installation_ttc=optional_number("max_installation_ttc"),
+                    max_recurring_price_ttc=optional_number(
+                        "max_recurring_price_ttc"
+                    ),
+                    custom=True,
+                    disk_types=normalize_disk_types(
+                        form.get("disk_types", [""])[0]
+                    ),
+                    exclude_disk_types=normalize_disk_types(
+                        form.get("exclude_disk_types", [""])[0]
+                    ),
+                )
+                self.server.store.save_custom_filter(filter)
+                self.server.store.set_active_filter(filter.id)
+                self.server.store.set_error(None)
+            except (TypeError, ValueError) as exc:
+                self.server.store.set_error(f"Filtre invalide : {exc}")
+            self._redirect()
         elif path == "/filters/generate":
             description = form.get("description", [""])[0]
             try:
@@ -872,10 +988,12 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
     def _redirect(self):
         path = self.path.split("?", 1)[0]
         location = {
-            "/schedule": "/planification",
+            "/planification": "/reglages#planification",
+            "/schedule": "/reglages#planification",
             "/reference": "/reglages",
             "/filters/select": "/reglages",
             "/filters/delete": "/reglages",
+            "/filters/create": "/reglages",
             "/filters/generate": "/reglages",
         }.get(path, "/")
         self.send_response(303)

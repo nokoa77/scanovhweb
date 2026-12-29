@@ -73,7 +73,7 @@ class FeedbackWebTests(unittest.TestCase):
             manager = ScanManager(store, client=None, notifier=EmailNotifier({}))
 
             dashboard = render_dashboard(store, manager, EmailNotifier({}))
-            home = dashboard.split('<section class="screen screen-planification"', 1)[0]
+            home = dashboard.split('<section class="screen screen-reglages"', 1)[0]
             results = dashboard.split('<section class="screen screen-resultats"', 1)[1]
 
             self.assertIn("Ouvrir la meilleure offre chez OVH", home)
@@ -103,10 +103,15 @@ class FeedbackWebTests(unittest.TestCase):
             self.assertIn("nav-logout", dashboard)
             self.assertIn("#ff8a80", dashboard)
 
-    def test_settings_include_budget_filters_and_second_schedule(self):
+    def test_settings_include_preferences_filters_and_second_schedule(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = self.make_store(temporary)
-            store.save_reference(ReferenceConfig(budget_max_percent=50.0))
+            store.save_reference(
+                ReferenceConfig(
+                    server_preferences="CPU rapide et RAM généreuse.",
+                    installation_ttc=25.0,
+                )
+            )
             store.save_scan_schedule(
                 ScanSchedule(second_enabled=True, second_minute=32)
             )
@@ -119,8 +124,15 @@ class FeedbackWebTests(unittest.TestCase):
                 store, manager, EmailNotifier({}), active="reglages"
             )
 
-            self.assertIn('name="budget_max_percent"', dashboard)
-            self.assertIn('value="50"', dashboard)
+            self.assertIn('name="server_preferences"', dashboard)
+            self.assertIn("CPU rapide et RAM généreuse.", dashboard)
+            self.assertIn('name="installation_ttc"', dashboard)
+            self.assertIn('value="25.0"', dashboard)
+            self.assertIn('action="/filters/create"', dashboard)
+            self.assertIn('name="min_cpu_frequency_ghz"', dashboard)
+            self.assertIn('name="max_installation_ttc"', dashboard)
+            self.assertIn('name="max_recurring_price_ttc"', dashboard)
+            self.assertIn('name="max_ram_gb"', dashboard)
             self.assertIn("défaut1", dashboard)
             self.assertIn("défaut2", dashboard)
             self.assertIn("perso1", dashboard)
@@ -128,6 +140,10 @@ class FeedbackWebTests(unittest.TestCase):
             self.assertIn('name="second_enabled"', dashboard)
             self.assertIn('name="second_minute"', dashboard)
             self.assertIn("2e passage", dashboard)
+            settings = dashboard.split(
+                'class="screen screen-reglages active"', 1
+            )[1]
+            self.assertIn('id="planification"', settings)
 
 
 if __name__ == "__main__":

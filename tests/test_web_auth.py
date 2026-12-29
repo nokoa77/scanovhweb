@@ -91,7 +91,7 @@ class WebAuthTests(unittest.TestCase):
         status, _, _ = self.request("GET", "/", headers={"Cookie": cookie})
         self.assertEqual(status, 302)
 
-    def test_settings_handlers_persist_budget_schedule_and_filter_deletion(self):
+    def test_settings_handlers_persist_preferences_schedule_and_filter_deletion(self):
         basic = base64.b64encode(b"admin:NASC").decode("ascii")
         headers = {
             "Authorization": f"Basic {basic}",
@@ -100,15 +100,24 @@ class WebAuthTests(unittest.TestCase):
         status, response_headers, _ = self.request(
             "POST",
             "/reference",
-            urlencode({"budget_max_percent": "50,5"}),
+            urlencode(
+                {
+                    "server_preferences": "CPU rapide et RAM généreuse.",
+                    "installation_ttc": "25,5",
+                }
+            ),
             headers,
         )
         self.assertEqual(status, 303)
         self.assertEqual(response_headers["Location"], "/reglages")
-        self.assertEqual(self.server.store.reference().budget_max_percent, 50.5)
+        self.assertEqual(
+            self.server.store.reference().server_preferences,
+            "CPU rapide et RAM généreuse.",
+        )
+        self.assertEqual(self.server.store.reference().installation_ttc, 25.5)
         self.assertEqual(self.server.store.reference().cores, 6)
 
-        status, _, _ = self.request(
+        status, response_headers, _ = self.request(
             "POST",
             "/schedule",
             urlencode(
@@ -128,6 +137,7 @@ class WebAuthTests(unittest.TestCase):
             headers,
         )
         self.assertEqual(status, 303)
+        self.assertEqual(response_headers["Location"], "/reglages#planification")
         schedule = self.server.store.scan_schedule()
         self.assertTrue(schedule.second_enabled)
         self.assertEqual(schedule.second_start_hour, 20)
@@ -145,6 +155,53 @@ class WebAuthTests(unittest.TestCase):
         self.assertEqual(status, 303)
         self.assertEqual(self.server.store.custom_filters(), [])
         self.assertEqual(self.server.store.active_filter().id, "france_8_16")
+    def test_planning_route_redirects_to_settings(self):
+        basic = base64.b64encode(b"admin:NASC").decode("ascii")
+        status, headers, _ = self.request(
+            "GET",
+            "/planification",
+            headers={"Authorization": f"Basic {basic}"},
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/reglages#planification")
+
+    def test_manual_filter_supports_cpu_installation_price_and_ram(self):
+        basic = base64.b64encode(b"admin:NASC").decode("ascii")
+        headers = {
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        status, response_headers, _ = self.request(
+            "POST",
+            "/filters/create",
+            urlencode(
+                {
+                    "name": "Serveurs CPU et RAM",
+                    "countries": "FR",
+                    "min_cpu_frequency_ghz": "4,0",
+                    "min_ram_gb": "64",
+                    "max_ram_gb": "128",
+                    "max_installation_ttc": "100",
+                    "max_recurring_price_ttc": "80",
+                    "disk_types": "SSD,NVME",
+                    "exclude_disk_types": "SATA",
+                }
+            ),
+            headers,
+        )
+
+        self.assertEqual(status, 303)
+        self.assertEqual(response_headers["Location"], "/reglages")
+        active = self.server.store.active_filter()
+        self.assertTrue(active.custom)
+        self.assertEqual(active.min_cpu_frequency_ghz, 4.0)
+        self.assertEqual(active.min_ram_gb, 64.0)
+        self.assertEqual(active.max_ram_gb, 128.0)
+        self.assertEqual(active.max_installation_ttc, 100.0)
+        self.assertEqual(active.max_recurring_price_ttc, 80.0)
+        self.assertEqual(active.disk_types, ["SSD", "NVME"])
+        self.assertEqual(active.exclude_disk_types, ["SATA"])
+
     def test_filter_generation_uses_fallback_for_empty_llm_response(self):
         self.server.llm = LLMClient({"LLM_API_KEY": "test"})
         self.server.llm.chat = lambda system, user, **kwargs: ""

@@ -4,10 +4,10 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 
 ## Fonctionnalités
 
-- Configuration d’un serveur de référence avec prix TTC, caractéristiques et budget maximal en pourcentage d’écart, sauvegardée dans `data/state.json`.
-- Filtres numérotés dans le menu : `défaut1`, `défaut2`, puis `perso1` à `perso5`. Les filtres personnalisés peuvent être supprimés et utilisent les critères SSD/NVMe/SATA à inclure ou exclure.
-- Scan manuel et deux passages automatiques optionnels et indépendants, avec chacun une plage horaire, un intervalle et une minute configurables. Par défaut, le premier passage est à **9h, 12h, 15h et 18h**.
-- Interface responsive avec navigation par onglets (`Accueil`, `Résultats`, `Planification`, `Réglages`, `Archives`, `Déconnexion`), icônes distinctes et déconnexion en rouge, fiches d’offres dépliables sur mobile et accueil avec chiffres clés/meilleure affaire.
+- Configuration d’un serveur de référence avec loyer récurrent TTC, frais d’installation, caractéristiques et préférences de serveur en langage naturel, sauvegardée dans `data/state.json`.
+- Préférences de serveur indicatives et filtres d’offres éliminatoires clairement distingués. Les filtres peuvent porter sur les pays, cœurs/threads, la plage CPU, la RAM min/max, les frais d’installation max TTC, le loyer récurrent max TTC et les types de disques.
+- Scan manuel et deux passages automatiques optionnels et indépendants, configurés dans **Réglages → Planification**, avec chacun une plage horaire, un intervalle et une minute configurables. Par défaut, le premier passage est à **9h, 12h, 15h et 18h**.
+- Interface responsive avec navigation par onglets (`Accueil`, `Résultats`, `Planification` — raccourci vers Réglages, `Réglages`, `Archives`, `Déconnexion`), icônes distinctes et déconnexion en rouge, fiches d’offres dépliables sur mobile et accueil avec chiffres clés/meilleure affaire.
 - Frais d’installation HT/TTC calculés pour chaque variante et affichés dans les résultats et les notifications.
 - Offres triées par prix récurrent TTC croissant, avec les prix inconnus en dernier. La meilleure affaire de l’accueil renvoie directement vers OVHcloud.
 - Historique de tous les scans, persisté dans `data/state.json` ; la page Résultats n’affiche que le dernier scan, y compris en version complète s’il est ISO. `/archives` présente les scans du plus récent au plus ancien, numérotés chronologiquement (le plus ancien = 1), avec le meilleur prix.
@@ -58,7 +58,7 @@ python3 -m scanovhweb
 
 ## Planification
 
-Le formulaire **Planification des scans** permet de configurer deux passages indépendants. Chaque passage a son propre bouton d’activation, son heure de début, son heure de fin, son intervalle en heures et sa minute. La configuration est conservée dans `data/state.json` et prise en compte par le planificateur sans redémarrage.
+Le formulaire **Planification des scans** se trouve dans **Réglages**, dans la section `Planification`. Le formulaire permet de configurer deux passages indépendants. Chaque passage a son propre bouton d’activation, son heure de début, son heure de fin, son intervalle en heures et sa minute. La configuration est conservée dans `data/state.json` et prise en compte par le planificateur sans redémarrage. L’ancienne route `/planification` redirige vers cette section.
 
 Pour un scan toutes les heures à la minute 32, renseigne **début 0h**, **fin 23h**, **intervalle 1 h** et **minute 32**. Les scans auront alors lieu à 00:32, 01:32, etc., dans le fuseau configuré. Le second passage peut utiliser un autre créneau ; s’il coïncide avec un scan déjà lancé, il est considéré comme couvert.
 
@@ -87,11 +87,15 @@ Le provider est configurable avec `LLM_PROVIDER` :
 
 Tous les appels passent par le même client. Pour Mistral, les analyses utilisent `reasoning_effort=low`, `max_tokens=300` et `prompt_cache_key=scanovhweb-reference` ; la génération de filtres utilise `reasoning_effort=low` et `max_tokens=500` pour laisser de la place aux tokens de reasoning. Lorsque le reasoning est actif, le paramètre `temperature` est omis pour éviter l’erreur « temperature is controlled by reasoning_effort ». Les providers OpenAI-compatibles reçoivent un payload standard avec `temperature=0.2`, sans `reasoning_effort` ni `prompt_cache_key`.
 
-Le budget par défaut considère **+30 %/mois acceptable**, **+50 %/mois limite** et **au-delà de +75 %/mois trop cher** ; le plafond est ajustable dans **Réglages → Serveur de référence**. Avant l’enrichissement, les variantes au-dessus de ce plafond reçoivent un texte par template sans appel LLM. Les variantes ISO réutilisent l’analyse du scan précédent lorsque leur signature est identique.
+Les **préférences de serveur** sont un texte libre et indicatif décrivant le serveur de location idéal : vitesse du CPU, frais d’installation, loyer récurrent et RAM, avec ou sans comparaison au serveur de référence. Elles sont transmises au LLM pour estimer si chaque offre répond peu, moyennement ou beaucoup à ces souhaits. Elles ne suppriment aucune offre et ne constituent pas un filtre.
+
+Les **filtres d’offres** sont au contraire éliminatoires : les variantes qui ne respectent pas le filtre actif sont retirées avant l’analyse. Ils peuvent être créés manuellement ou décrits en langage naturel pour le LLM. Ils couvrent les pays, les cœurs/threads, les disques, la plage de fréquence CPU, la RAM min/max, les frais d’installation max TTC et le loyer récurrent max TTC. La plage CPU est comparée à la plage de fréquences annoncée par OVH ; une valeur inconnue ou absente est exclue lorsque le critère correspondant est actif. Les filtres personnalisés sont numérotés `perso1` à `perso5`, après `défaut1` et `défaut2`, et peuvent être supprimés.
+
+Les variantes ISO réutilisent l’analyse du scan précédent lorsque leur signature est identique.
 
 Pour Mistral, le bouton manuel utilise les appels synchrones et les scans automatiques utilisent l’API Batch JSONL avec `custom_id` égal à la clé de variante. Les autres providers utilisent les appels synchrones, y compris pendant les scans automatiques. Les logs indiquent le nombre d’appels LLM et les tokens prompt, completion, total et cache par scan.
 
-Les filtres de disques sont générés avec des champs structurés et sont aussi déduits de la description si le LLM les omet. Si la réponse LLM est vide ou illisible, l’application essaie d’extraire un JSON même avec du markdown, puis utilise un fallback déterministe pour les critères reconnaissables (par exemple « France SSD »). Les autres réponses invalides conservent une erreur détaillée et sont journalisées avec un extrait de la réponse.
+Les filtres sont générés avec des champs structurés et les critères explicitement présents dans la description sont aussi déduits si le LLM les omet. Si la réponse LLM est vide ou illisible, l’application essaie d’extraire un JSON même avec du markdown, puis utilise un fallback déterministe pour les critères reconnaissables (par exemple « France SSD » ou une description CPU/RAM/prix). Les autres réponses invalides conservent une erreur détaillée et sont journalisées avec un extrait de la réponse.
 
 Pendant l’enrichissement, la progression indique l’offre en cours, par exemple **« Analyse LLM de l’offre 10 sur 15 »**.
 
@@ -103,7 +107,8 @@ Référence du modèle Mistral : [Mistral 5 Flash](https://docs.mistral.ai/model
 - `/api/servers` : variantes du dernier scan.
 - `/api/report` : rapport complet du dernier scan.
 - `/api/history` : historique de tous les scans.
-- `/resultats`, `/planification` et `/reglages` : écrans dédiés accessibles depuis la navigation.
+- `/resultats` et `/reglages` : écrans dédiés accessibles depuis la navigation ; la planification est dans `/reglages#planification`.
+- `/planification` : ancienne route redirigée vers `/reglages#planification`.
 - `/archives` : page des archives des scans.
 - `/scans/<index>` : détail d’un scan.
 - `/login` et `/logout` : connexion et déconnexion web.

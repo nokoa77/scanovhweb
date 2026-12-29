@@ -206,7 +206,7 @@ class ManagerTests(unittest.TestCase):
             self.assertTrue(
                 any("Étape 5 sur 5" in message for message in store.progress_messages)
             )
-    def test_budget_template_and_iso_reuse(self):
+    def test_preferences_analysis_and_iso_reuse(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
             store.save_reference(ReferenceConfig(price_ttc=100.0))
@@ -239,12 +239,12 @@ class ManagerTests(unittest.TestCase):
                 for variant in store.report()["variants"]
             }
             self.assertEqual(analyses["same"], "analyse précédente")
-            self.assertIn("dépasse ton plafond de +75 %", analyses["expensive"])
+            self.assertEqual(analyses["expensive"], "analyse expensive")
             self.assertEqual(analyses["interesting"], "analyse interesting")
-            self.assertEqual(llm.calls, ["interesting"])
+            self.assertEqual(llm.calls, ["expensive", "interesting"])
             self.assertEqual(llm.batch_calls, [])
 
-    def test_auto_scan_uses_batch_for_interesting_variants(self):
+    def test_auto_scan_uses_batch_for_all_priced_variants(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
             store.save_reference(ReferenceConfig(price_ttc=100.0))
@@ -261,20 +261,20 @@ class ManagerTests(unittest.TestCase):
             with self.assertLogs("scanovhweb.manager", level="INFO") as logs:
                 manager._run(auto=True)
 
-            self.assertEqual(llm.batch_calls, [["batch"]])
+            self.assertEqual(llm.batch_calls, [["batch", "over"]])
             self.assertEqual(llm.calls, [])
             analyses = {
                 variant["key"]: variant["llm_analysis"]
                 for variant in store.report()["variants"]
             }
             self.assertEqual(analyses["batch"], "batch batch")
-            self.assertIn("dépasse ton plafond de +75 %", analyses["over"])
+            self.assertEqual(analyses["over"], "batch over")
             self.assertTrue(store.report()["auto"])
             self.assertTrue(
                 any(
                     "LLM scan usage" in entry
-                    and "calls=1" in entry
-                    and "total_tokens=120" in entry
+                    and "calls=2" in entry
+                    and "total_tokens=240" in entry
                     for entry in logs.output
                 )
             )
@@ -302,7 +302,7 @@ class ManagerTests(unittest.TestCase):
                 "analyse interesting",
             )
 
-    def test_unknown_price_does_not_call_llm(self):
+    def test_unknown_price_is_analyzed_for_server_preferences(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = StateStore(Path(temporary) / "state.json")
             store.save_reference(ReferenceConfig(price_ttc=100.0))
@@ -315,9 +315,9 @@ class ManagerTests(unittest.TestCase):
 
             manager._run()
 
-            self.assertEqual(llm.calls, [])
+            self.assertEqual(llm.calls, ["unknown"])
             analysis = store.report()["variants"][0]["llm_analysis"]
-            self.assertIn("inconnu", analysis)
+            self.assertEqual(analysis, "analyse unknown")
 
     def test_analysis_signature_includes_model(self):
         reference = ReferenceConfig(price_ttc=100.0)
@@ -327,13 +327,26 @@ class ManagerTests(unittest.TestCase):
             ScanManager._analysis_signature(reference, variant, "model-b"),
         )
 
-    def test_budget_threshold_is_inclusive(self):
-        reference = ReferenceConfig(price_ttc=100.0)
+    def test_cpu_change_breaks_iso_signature(self):
+        previous = make_variant("key").to_dict()
+        previous["cpu_frequency"] = "3,0-4,0"
+        current = make_variant("key")
+        current.cpu_frequency = "4,0-5,0"
         self.assertFalse(
-            ScanManager._over_budget(reference, priced_variant("edge", 175.0))
+            ScanManager._is_identical({"variants": [previous]}, [current])
         )
-        self.assertTrue(
-            ScanManager._over_budget(reference, priced_variant("over-edge", 175.01))
+
+    def test_analysis_signature_includes_server_preferences(self):
+        variant = priced_variant("key", 120.0)
+        first = ReferenceConfig(
+            price_ttc=100.0, server_preferences="Je privilégie un CPU rapide."
+        )
+        second = ReferenceConfig(
+            price_ttc=100.0, server_preferences="Je privilégie beaucoup de RAM."
+        )
+        self.assertNotEqual(
+            ScanManager._analysis_signature(first, variant),
+            ScanManager._analysis_signature(second, variant),
         )
 
 

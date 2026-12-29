@@ -4,6 +4,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from .catalog import parse_catalog
+from .criteria import cpu_frequency_matches
 from .disks import disk_types_from_fqn, disk_types_from_text, disk_types_match
 from .models import Filters, OfferVariant, variant_price_sort_key
 from .pricing import PricingCatalog
@@ -136,7 +137,7 @@ class OVHClient:
             return False
         if filters.max_price_ttc is not None:
             base_ttc = prices.get("ttc")
-            if base_ttc is not None and base_ttc >= filters.max_price_ttc:
+            if base_ttc is not None and base_ttc > filters.max_price_ttc:
                 return False
         return True
 
@@ -148,15 +149,35 @@ class OVHClient:
         filters: Filters,
         ram_gb: float | None = None,
         disk_types=None,
+        installation_ttc: float | None = None,
     ) -> bool:
         if not cls._cpu_matches(offer, filters):
             return False
+        if not cpu_frequency_matches(
+            getattr(offer, "cpu_frequency", ""),
+            filters.min_cpu_frequency_ghz,
+            filters.max_cpu_frequency_ghz,
+        ):
+            return False
         if filters.max_price_ttc is not None:
             price_ttc = prices.get("ttc")
-            if price_ttc is None or price_ttc >= filters.max_price_ttc:
+            if price_ttc is None or price_ttc > filters.max_price_ttc:
+                return False
+        if filters.max_recurring_price_ttc is not None:
+            price_ttc = prices.get("ttc")
+            if price_ttc is None or price_ttc > filters.max_recurring_price_ttc:
+                return False
+        if filters.max_installation_ttc is not None:
+            if (
+                installation_ttc is None
+                or installation_ttc > filters.max_installation_ttc
+            ):
                 return False
         if filters.min_ram_gb is not None:
             if ram_gb is None or ram_gb < filters.min_ram_gb:
+                return False
+        if filters.max_ram_gb is not None:
+            if ram_gb is None or ram_gb > filters.max_ram_gb:
                 return False
         if not disk_types_match(
             disk_types,
@@ -211,7 +232,16 @@ class OVHClient:
                             configuration_installation = computed_installation
                     disk_types = disk_types_from_fqn(fqn) | disk_types_from_text(disks)
                     if not self._variant_matches_filters(
-                        offer, configuration_prices, filters, ram_gb, disk_types
+                        offer,
+                        configuration_prices,
+                        filters,
+                        ram_gb,
+                        disk_types,
+                        (
+                            configuration_installation.get("ttc")
+                            if configuration_installation
+                            else None
+                        ),
                     ):
                         continue
                     for datacenter in configuration.get("datacenters", []):

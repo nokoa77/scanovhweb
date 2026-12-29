@@ -33,6 +33,10 @@ class StorageTests(unittest.TestCase):
                 custom=True,
                 disk_types=["SSD", "NVME"],
                 exclude_disk_types=["SATA"],
+                min_cpu_frequency_ghz=4.0,
+                max_ram_gb=128.0,
+                max_installation_ttc=100.0,
+                max_recurring_price_ttc=80.0,
             )
             store.save_custom_filter(custom_filter)
             store.set_active_filter("de")
@@ -66,6 +70,16 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(
                 reloaded.custom_filters()[0].exclude_disk_types, ["SATA"]
             )
+            self.assertEqual(
+                reloaded.custom_filters()[0].min_cpu_frequency_ghz, 4.0
+            )
+            self.assertEqual(reloaded.custom_filters()[0].max_ram_gb, 128.0)
+            self.assertEqual(
+                reloaded.custom_filters()[0].max_installation_ttc, 100.0
+            )
+            self.assertEqual(
+                reloaded.custom_filters()[0].max_recurring_price_ttc, 80.0
+            )
             self.assertEqual(reloaded.previous_keys(), {"a", "b"})
             self.assertEqual(
                 reloaded.last_auto_scan(), "2026-01-01T12:00:00+00:00"
@@ -94,13 +108,17 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(schedule.interval_hours, 1)
             self.assertEqual(schedule.minute, 32)
 
-    def test_budget_second_schedule_and_filter_deletion_persist(self):
+    def test_preferences_second_schedule_and_filter_deletion_persist(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "state.json"
             store = StateStore(path)
-            self.assertEqual(store.reference().budget_max_percent, 75.0)
+            self.assertEqual(store.reference().server_preferences, "")
             store.save_reference(
-                ReferenceConfig(price_ttc=100.0, budget_max_percent=50.0)
+                ReferenceConfig(
+                    price_ttc=100.0,
+                    installation_ttc=25.0,
+                    server_preferences="CPU rapide et RAM généreuse.",
+                )
             )
             store.save_scan_schedule(
                 ScanSchedule(
@@ -119,7 +137,11 @@ class StorageTests(unittest.TestCase):
             store.set_last_auto_scan_second("2026-01-01T20:15:00+00:00")
 
             reloaded = StateStore(path)
-            self.assertEqual(reloaded.reference().budget_max_percent, 50.0)
+            self.assertEqual(
+                reloaded.reference().server_preferences,
+                "CPU rapide et RAM généreuse.",
+            )
+            self.assertEqual(reloaded.reference().installation_ttc, 25.0)
             self.assertTrue(reloaded.scan_schedule().second_enabled)
             self.assertEqual(reloaded.scan_schedule().second_minute, 15)
             self.assertEqual(

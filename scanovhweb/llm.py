@@ -1,12 +1,13 @@
 import json
 import logging
 import os
-import re
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from .criteria import optional_float as parse_optional_float
+from .criteria import parse_description_criteria
 from .disks import (
     disk_types_from_description,
     ensure_name_has_disk_criteria,
@@ -310,38 +311,27 @@ class LLMClient:
                 return value
         raise ValueError("Réponse LLM invalide : objet JSON introuvable")
 
-    @staticmethod
-    def _countries_from_description(description: str) -> list[str] | None:
-        patterns = (
-            (["FR"], r"\b(france|franç)"),
-            (["DE"], r"\b(allemagne|allemand|allemande)"),
-            (["GB"], r"\b(royaume[- ]uni|angleterre|britannique|uk|gb)\b"),
-            (["PL"], r"\b(pologne|polonais|polonaise)\b"),
-        )
-        for countries, pattern in patterns:
-            if re.search(pattern, description, re.IGNORECASE):
-                return countries
-        return None
-
     def _fallback_filter(self, description: str) -> Filters | None:
         description = description.strip()
-        if not description or re.search(r"€|\bRAM\b|\bGo\b", description, re.IGNORECASE):
+        criteria = parse_description_criteria(description)
+        if not criteria:
             return None
-        disk_types, exclude_disk_types = disk_types_from_description(description)
-        countries = self._countries_from_description(description)
-        has_country = countries is not None
-        if not disk_types and not exclude_disk_types and not has_country:
-            return None
-        cores_match = re.search(r"(\d+)\s*(?:c|cœur|coeur)", description, re.IGNORECASE)
-        threads_match = re.search(r"(\d+)\s*(?:t|threads?)\b", description, re.IGNORECASE)
+        disk_types = criteria.get("disk_types", [])
+        exclude_disk_types = criteria.get("exclude_disk_types", [])
         return Filters(
             id=uuid.uuid4().hex,
             name=ensure_name_has_disk_criteria(
                 description, disk_types, exclude_disk_types
             ),
-            countries=countries or ["FR"],
-            cores=int(cores_match.group(1)) if cores_match else None,
-            threads=int(threads_match.group(1)) if threads_match else None,
+            countries=criteria.get("countries", ["FR"]),
+            cores=criteria.get("cores"),
+            threads=criteria.get("threads"),
+            min_ram_gb=criteria.get("min_ram_gb"),
+            max_ram_gb=criteria.get("max_ram_gb"),
+            min_cpu_frequency_ghz=criteria.get("min_cpu_frequency_ghz"),
+            max_cpu_frequency_ghz=criteria.get("max_cpu_frequency_ghz"),
+            max_installation_ttc=criteria.get("max_installation_ttc"),
+            max_recurring_price_ttc=criteria.get("max_recurring_price_ttc"),
             custom=True,
             disk_types=disk_types,
             exclude_disk_types=exclude_disk_types,
@@ -349,10 +339,13 @@ class LLMClient:
 
     def generate_filter(self, description: str) -> Filters:
         system_prompt = (
-            "Tu génères des filtres de serveurs OVHcloud au format JSON. "
-            "Champs : name (string), countries (liste de codes pays ISO 3166-1 alpha-2), "
-            "cores (entier ou null), threads (entier ou null), "
-            "max_price_ttc (nombre ou null), min_ram_gb (nombre ou null), "
+            "Tu génères un filtre éliminatoire de serveurs OVHcloud au format JSON : "
+            "les offres non conformes seront retirées du scan. Ne déduis que les critères "
+            "explicitement demandés. Champs : name (string), countries (liste de codes pays "
+            "ISO 3166-1 alpha-2), cores (entier ou null), threads (entier ou null), "
+            "min_cpu_frequency_ghz (nombre ou null), max_cpu_frequency_ghz (nombre ou null), "
+            "min_ram_gb (nombre ou null), max_ram_gb (nombre ou null), "
+            "max_installation_ttc (nombre ou null), max_recurring_price_ttc (nombre ou null), "
             "disk_types (liste parmi SSD, NVME, SATA ou null), "
             "exclude_disk_types (liste parmi SSD, NVME, SATA ou null). "
             "Le nom doit mentionner tous les critères demandés, notamment les types de disques. "
@@ -401,8 +394,7 @@ class LLMClient:
             return int(value) if value is not None else None
 
         def optional_float(key: str) -> float | None:
-            value = data.get(key)
-            return float(value) if value is not None else None
+            return parse_optional_float(data.get(key))
 
         description_disk_types, description_exclude = disk_types_from_description(
             description
@@ -425,6 +417,11 @@ class LLMClient:
             threads=optional_int("threads"),
             max_price_ttc=optional_float("max_price_ttc"),
             min_ram_gb=optional_float("min_ram_gb"),
+            max_ram_gb=optional_float("max_ram_gb"),
+            min_cpu_frequency_ghz=optional_float("min_cpu_frequency_ghz"),
+            max_cpu_frequency_ghz=optional_float("max_cpu_frequency_ghz"),
+            max_installation_ttc=optional_float("max_installation_ttc"),
+            max_recurring_price_ttc=optional_float("max_recurring_price_ttc"),
             custom=True,
             disk_types=disk_types,
             exclude_disk_types=exclude_disk_types,
@@ -442,26 +439,30 @@ class LLMClient:
     def variant_prompts(
         reference: ReferenceConfig, variant: OfferVariant
     ) -> tuple[str, str]:
-        if variant.price_ttc is not None:
-            price_text = f"{variant.price_ttc:.2f} € TTC/mois"
-            delta = variant.price_ttc - reference.price_ttc
-            delta_text = f"{delta:+.2f} €"
-            if reference.price_ttc > 0:
-                delta_percent_text = f"{delta / reference.price_ttc * 100:+.0f} %"
-            else:
-                delta_percent_text = "inconnu"
-        else:
-            price_text = "prix inconnu"
-            delta_text = "inconnu"
-            delta_percent_text = "inconnu"
+        def money(value: float | None, suffix: str = "") -> str:
+            return f"{value:.2f} €{suffix}" if value is not None else "non précisé"
 
-        budget_text = f"{reference.budget_max_percent:g}".replace(".", ",")
-        user_prompt = f"""Configuration de référence :
+        def installation(ht: float | None, ttc: float | None) -> str:
+            parts = []
+            if ht is not None:
+                parts.append(money(ht, " HT"))
+            if ttc is not None:
+                parts.append(money(ttc, " TTC"))
+            return " / ".join(parts) if parts else "non précisé"
+
+        preferences = str(getattr(reference, "server_preferences", "") or "").strip() or (
+            "Aucune préférence détaillée : comparer l’offre au serveur de référence."
+        )
+        user_prompt = f"""Serveur de référence (pour comparaison) :
 - {reference.cores} cœurs / {reference.threads} threads
 - {reference.ram_gb} Go de RAM
 - {reference.disks}
 - CPU {reference.cpu_model}, fréquence {reference.cpu_frequency} GHz
-- {reference.price_ttc:.2f} € TTC/mois
+- Loyer récurrent : {money(reference.price_ttc, ' TTC/mois')}
+- Installation : {installation(getattr(reference, 'installation_ht', None), getattr(reference, 'installation_ttc', None))}
+
+Préférences de location de l'utilisateur (souhait indicatif, non éliminatoire) :
+{preferences}
 
 Variante OVHcloud :
 - {variant.server}
@@ -469,17 +470,14 @@ Variante OVHcloud :
 - {variant.ram} de RAM
 - {variant.disks}
 - CPU {variant.cpu_model}, fréquence {variant.cpu_frequency or 'non précisée'} GHz
-- {price_text}, écart {delta_text}
+- Loyer récurrent : {money(variant.price_ttc, ' TTC/mois')}
+- Installation : {installation(getattr(variant, 'installation_ht', None), getattr(variant, 'installation_ttc', None))}
 
-Préferences de l'utilisateur : il veut surtout augmenter la RAM et le stockage,
-accepter un peu moins de fréquence CPU.
-Budget mensuel par rapport à la référence : +30 % est acceptable, +50 % est limite,
-au-delà de +{budget_text} % c'est trop cher. Variation de cette variante : {delta_percent_text}.
-
-Réponds en français en une phrase courte qui résume si cette variante est intéressante,
-en mentionnant le prix et les bénéfices."""
+Consigne : évalue si cette variante répond peu, moyennement ou beaucoup à ces préférences.
+Compare la vitesse du CPU, les frais d'installation, le loyer récurrent et la RAM lorsque ces éléments sont mentionnés ou disponibles, avec ou sans comparaison au serveur de référence.
+Les préférences ne filtrent pas les offres. Signale toute valeur inconnue."""
         return (
-            "Tu compares des configurations de serveurs dédiés et réponds en une phrase courte en français.",
+            "Tu compares des configurations de serveurs dédiés, en évaluant leur correspondance aux préférences de l'utilisateur en une phrase courte en français. Ne déduis aucun filtre.",
             user_prompt,
         )
 
