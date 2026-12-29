@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from threading import RLock
 
-from .models import Filters, ReferenceConfig, ScanSchedule
+from .models import EmailSettings, Filters, ReferenceConfig, ScanSchedule
 
 
 class StateStore:
@@ -21,6 +21,7 @@ class StateStore:
             data.setdefault("active_filter_id", "france_8_16")
             data.setdefault("llm_analysis_cache", {})
             data.setdefault("scan_schedule", ScanSchedule().to_dict())
+            data.setdefault("email_settings", EmailSettings().to_dict())
             data.setdefault("last_auto_scan_second", None)
             return data
         return {
@@ -36,6 +37,7 @@ class StateStore:
             "active_filter_id": "france_8_16",
             "llm_analysis_cache": {},
             "scan_schedule": ScanSchedule().to_dict(),
+            "email_settings": EmailSettings().to_dict(),
             "last_auto_scan_second": None,
         }
 
@@ -54,6 +56,15 @@ class StateStore:
     def save_reference(self, reference: ReferenceConfig) -> None:
         with self._lock:
             self.data["reference"] = reference.to_dict()
+            self._write()
+
+    def email_settings(self) -> EmailSettings:
+        with self._lock:
+            return EmailSettings.from_dict(self.data.get("email_settings", {}))
+
+    def save_email_settings(self, settings: EmailSettings) -> None:
+        with self._lock:
+            self.data["email_settings"] = settings.to_dict()
             self._write()
 
     def filters(self) -> Filters:

@@ -9,9 +9,10 @@ logger = logging.getLogger(__name__)
 
 
 class EmailNotifier:
-    def __init__(self, env=None):
+    def __init__(self, env=None, store=None):
         env = env if env is not None else os.environ
-        self.enabled = env.get("EMAIL_ENABLED", "false").strip().lower() in {
+        self.store = store
+        self._env_enabled = env.get("EMAIL_ENABLED", "false").strip().lower() in {
             "1",
             "true",
             "yes",
@@ -22,7 +23,7 @@ class EmailNotifier:
         self.user = env.get("SMTP_USER", "")
         self.password = env.get("SMTP_PASSWORD", "")
         self.from_address = env.get("SMTP_FROM", "scanovhweb@localhost")
-        self.to_address = env.get("SMTP_TO", "")
+        self._env_to_address = env.get("SMTP_TO", "")
         self.use_tls = env.get("SMTP_USE_TLS", "true").strip().lower() in {
             "1",
             "true",
@@ -38,8 +39,37 @@ class EmailNotifier:
         self.timeout = int(env.get("SMTP_TIMEOUT", "30") or 30)
 
     @property
+    def settings(self):
+        return self.store.email_settings() if self.store is not None else None
+
+    @property
+    def enabled(self) -> bool:
+        settings = self.settings
+        if settings is not None and settings.enabled is not None:
+            return settings.enabled
+        return self._env_enabled
+
+    @property
+    def to_address(self) -> str:
+        settings = self.settings
+        if settings is not None and settings.to_address is not None:
+            return settings.to_address
+        return self._env_to_address
+
+    @property
     def configured(self) -> bool:
         return bool(self.host and self.to_address)
+
+    def allows(self, auto: bool = False) -> bool:
+        if not self.enabled:
+            return False
+        settings = self.settings
+        if settings is not None:
+            if auto and not settings.auto_enabled:
+                return False
+            if not auto and not settings.manual_enabled:
+                return False
+        return True
 
     @staticmethod
     def _price(value: float | None) -> str:
@@ -47,11 +77,13 @@ class EmailNotifier:
             return "Non précisée"
         return f"{value:.2f} €".replace(".", ",")
 
-    def send_new(self, variants: list[OfferVariant]) -> None:
-        if not self.enabled or not variants:
+    def send_new(self, variants: list[OfferVariant], auto: bool = False) -> None:
+        if not self.allows(auto) or not variants:
             return
         if not self.configured:
-            raise RuntimeError("EMAIL_ENABLED=true mais SMTP_HOST ou SMTP_TO manquant")
+            raise RuntimeError(
+                "Alertes e-mail activées mais SMTP_HOST ou destinataire manquant"
+            )
 
         message = EmailMessage()
         message["Subject"] = f"{len(variants)} nouvelle(s) offre(s) OVHcloud"

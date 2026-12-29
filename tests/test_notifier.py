@@ -1,8 +1,11 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from scanovhweb.models import OfferVariant
+from scanovhweb.models import EmailSettings, OfferVariant
 from scanovhweb.notifier import EmailNotifier
+from scanovhweb.storage import StateStore
 
 
 def make_variant() -> OfferVariant:
@@ -32,6 +35,7 @@ class FakeSMTP:
         self.starttls_called = False
         self.login_called = False
         self.sent = False
+        self.message = None
 
     def __enter__(self):
         return self
@@ -47,6 +51,7 @@ class FakeSMTP:
 
     def send_message(self, message):
         self.sent = True
+        self.message = message
 
 
 class NotifierTests(unittest.TestCase):
@@ -92,6 +97,41 @@ class NotifierTests(unittest.TestCase):
         smtp_cls.assert_not_called()
         self.assertFalse(fake.starttls_called)
         self.assertTrue(fake.sent)
+
+    def test_store_settings_control_recipient_and_scan_type(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            store.save_email_settings(
+                EmailSettings(
+                    enabled=True,
+                    to_address="ui@example.com",
+                    auto_enabled=False,
+                    manual_enabled=True,
+                )
+            )
+            notifier = EmailNotifier(
+                {
+                    "EMAIL_ENABLED": "false",
+                    "SMTP_HOST": "smtp",
+                    "SMTP_TO": "env@example.com",
+                },
+                store=store,
+            )
+            fake = FakeSMTP("smtp", 587, 30)
+            with patch("scanovhweb.notifier.smtplib.SMTP", return_value=fake):
+                notifier.send_new([make_variant()], auto=True)
+                self.assertFalse(fake.sent)
+                notifier.send_new([make_variant()], auto=False)
+
+            self.assertTrue(fake.sent)
+            self.assertEqual(fake.message["To"], "ui@example.com")
+
+            store.save_email_settings(
+                EmailSettings(enabled=False, to_address="ui@example.com")
+            )
+            with patch("scanovhweb.notifier.smtplib.SMTP") as smtp_cls:
+                notifier.send_new([make_variant()], auto=False)
+                smtp_cls.assert_not_called()
 
     def test_error_includes_host_and_port(self):
         class FailingSMTP(FakeSMTP):

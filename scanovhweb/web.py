@@ -17,7 +17,13 @@ from .criteria import optional_float
 from .disks import normalize_disk_types
 from .llm import LLMClient
 from .manager import ScanManager
-from .models import Filters, ReferenceConfig, ScanSchedule, variant_price_sort_key
+from .models import (
+    EmailSettings,
+    Filters,
+    ReferenceConfig,
+    ScanSchedule,
+    variant_price_sort_key,
+)
 from .notifier import EmailNotifier
 from .storage import StateStore
 from .timezone import get_timezone
@@ -140,8 +146,26 @@ def _filter_summary(filter: Filters) -> str:
     return " · ".join(parts) if parts else "Tous les serveurs"
 
 
+def _filter_label(filter: Filters, custom_filters: list[Filters]) -> str:
+    if filter.id == "france_8_16":
+        return "défaut1 — France + 8c/16t"
+    if filter.id == "france_all":
+        return "défaut2 — Tous les serveurs France"
+    for index, custom_filter in enumerate(custom_filters, start=1):
+        if custom_filter.id == filter.id:
+            return f"perso{index} — {filter.name}"
+    return filter.name
+
+
 def _selected(condition: bool) -> str:
     return "selected" if condition else ""
+
+
+def _form_boolean(form: dict[str, list[str]], key: str, default: bool) -> bool:
+    values = form.get(key)
+    if not values:
+        return default
+    return values[0].strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _format_schedule(start_hour: int, end_hour: int, interval_hours: int, minute: int) -> str:
@@ -410,7 +434,7 @@ def _page(title: str, content: str, active: str = "", variant_count: int = 0) ->
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_escape(title)}</title><style>{PAGE_CSS}</style></head>
-<body><main><header class="app-header"><div><p class="eyebrow">scanovhweb</p><h1>{_escape(title)}</h1></div><span class="status-pill">Loopback</span></header>{_top_nav(active)}{content}{_bottom_nav(active, variant_count)}</main></body></html>"""
+<body><main><header class="app-header"><div><p class="eyebrow">Pilotage local</p><h1>scanovhweb</h1><p class="muted">Disponibilités et prix des serveurs OVHcloud, au même endroit.</p></div><span class="status-pill">Loopback</span></header>{_top_nav(active)}<h2>{_escape(title)}</h2>{content}{_bottom_nav(active, variant_count)}</main></body></html>"""
 
 
 def render_login(error: str = "") -> str:
@@ -465,11 +489,17 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
     variant_count = len((latest_report or {}).get("variants", []))
     active_filter = store.active_filter()
     custom_filters = store.custom_filters()
+    active_filter_label = _filter_label(active_filter, custom_filters)
     schedule = store.scan_schedule()
     timezone = get_timezone()
     schedule_text = _schedule_description(schedule)
     schedule_checked = "checked" if schedule.enabled else ""
     second_schedule_checked = "checked" if schedule.second_enabled else ""
+    email_settings = store.email_settings()
+    email_enabled = notifier.enabled
+    email_to = getattr(notifier, "to_address", "")
+    email_auto = email_settings.auto_enabled
+    email_manual = email_settings.manual_enabled
     latest_full_index = _latest_full_scan_index(history)
     latest_index = len(history) - 1 if history else 0
 
@@ -505,6 +535,7 @@ def render_dashboard(store: StateStore, manager: ScanManager, notifier: EmailNot
         f"""<section class="card hero">
 <div class="card-header"><div><p class="eyebrow">Surveillance OVH</p><h2>Contrôle des scans</h2><p class="muted">Lance un scan ou consulte les dernières disponibilités.</p></div><span class="status-pill">Local</span></div>
 <div class="schedule-summary"><span>{_escape(schedule_text)}</span><span>fuseau {_escape(timezone.key)}</span></div>
+<p class="muted">Filtre activé : <strong>{_escape(active_filter_label)}</strong> · {_escape(_filter_summary(active_filter))}</p>
 <form method="post" action="/scan"><button type="submit" {disabled}>Lancer un scan maintenant</button></form>
 <p id="scan-progress" aria-live="polite">{status}</p>
 <p class="muted">Notifications email : {'activées' if notifier.enabled else 'désactivées'}.
@@ -605,6 +636,21 @@ Second passage : {_escape(_format_scan_date(last_auto_scan_second) if last_auto_
 <button type="submit">Générer avec le LLM</button>
 </form>
 <p class="help">{len(custom_filters)}/5 filtres personnalisés. LLM : {llm_status}. Le LLM transforme cette description en filtre éliminatoire, sans modifier tes préférences.</p>
+</section>"""
+    )
+    parts.append(
+        f"""<section class="card">
+<p class="eyebrow">Notifications</p><h2>Alertes e-mail</h2>
+<form method="post" action="/email">
+<div class="grid">
+<label>Envoi des alertes <select name="email_enabled"><option value="true" {_selected(email_enabled)}>Activées</option><option value="false" {_selected(not email_enabled)}>Désactivées</option></select></label>
+<label>Adresse du destinataire <input type="email" name="email_to" value="{_escape(email_to)}" placeholder="alertes@example.com"></label>
+<label>Scans automatiques — envoi <select name="email_auto"><option value="true" {_selected(email_auto)}>Oui</option><option value="false" {_selected(not email_auto)}>Non</option></select></label>
+<label>Scans manuels — envoi <select name="email_manual"><option value="true" {_selected(email_manual)}>Oui</option><option value="false" {_selected(not email_manual)}>Non</option></select></label>
+</div>
+<p class="help">Le serveur SMTP et son authentification restent configurés par les variables SMTP. Le destinataire et ces déclencheurs sont enregistrés dans l’application.</p>
+<button type="submit">Enregistrer les alertes e-mail</button>
+</form>
 </section>"""
     )
     parts.append(
@@ -871,6 +917,34 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError) as exc:
                 self.server.store.set_error(f"Référence invalide : {exc}")
             self._redirect()
+        elif path == "/email":
+            try:
+                current = self.server.store.email_settings()
+                default_enabled = (
+                    current.enabled
+                    if current.enabled is not None
+                    else self.server.notifier.enabled
+                )
+                default_to = (
+                    current.to_address
+                    if current.to_address is not None
+                    else getattr(self.server.notifier, "to_address", "")
+                )
+                settings = EmailSettings(
+                    enabled=_form_boolean(form, "email_enabled", default_enabled),
+                    to_address=form.get("email_to", [default_to or ""])[0].strip(),
+                    auto_enabled=_form_boolean(
+                        form, "email_auto", current.auto_enabled
+                    ),
+                    manual_enabled=_form_boolean(
+                        form, "email_manual", current.manual_enabled
+                    ),
+                )
+                self.server.store.save_email_settings(settings)
+                self.server.store.set_error(None)
+            except (TypeError, ValueError) as exc:
+                self.server.store.set_error(f"Alertes e-mail invalides : {exc}")
+            self._redirect()
         elif path == "/schedule":
             try:
                 current = self.server.store.scan_schedule()
@@ -991,6 +1065,7 @@ class ScanRequestHandler(BaseHTTPRequestHandler):
             "/planification": "/reglages#planification",
             "/schedule": "/reglages#planification",
             "/reference": "/reglages",
+            "/email": "/reglages",
             "/filters/select": "/reglages",
             "/filters/delete": "/reglages",
             "/filters/create": "/reglages",

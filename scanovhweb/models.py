@@ -44,6 +44,34 @@ class ReferenceConfig:
 
 
 @dataclass
+class EmailSettings:
+    enabled: bool | None = None
+    to_address: str | None = None
+    auto_enabled: bool = True
+    manual_enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EmailSettings":
+        def boolean(key: str, default: bool) -> bool:
+            value = data.get(key, default)
+            if isinstance(value, str):
+                return value.strip().lower() in {"1", "true", "yes", "on"}
+            return bool(value)
+
+        enabled = data.get("enabled")
+        to_address = data.get("to_address")
+        return cls(
+            enabled=None if enabled is None else boolean("enabled", False),
+            to_address=None if to_address is None else str(to_address),
+            auto_enabled=boolean("auto_enabled", True),
+            manual_enabled=boolean("manual_enabled", True),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class Filters:
     id: str = "france_8_16"
     name: str = "France + 8c/16t"

@@ -50,11 +50,16 @@ class RecordingStore(StateStore):
 class FakeNotifier:
     enabled = True
 
+    def allows(self, auto=False):
+        return self.enabled
+
     def __init__(self):
         self.sent = []
+        self.auto_flags = []
 
-    def send_new(self, variants):
+    def send_new(self, variants, auto=False):
         self.sent.append(variants)
+        self.auto_flags.append(auto)
 
 
 class FakeLLM:
@@ -134,6 +139,21 @@ class ManagerTests(unittest.TestCase):
 
             manager._run(auto=True)
             self.assertTrue(store.report()["auto"])
+
+    def test_notifications_receive_the_scan_type(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = StateStore(Path(temporary) / "state.json")
+            first = make_variant("first")
+            second = make_variant("second")
+            client = FakeClient([first])
+            notifier = FakeNotifier()
+            manager = ScanManager(store, client, notifier)
+
+            manager._run()
+            client.variants = [first, second]
+            manager._run(auto=True)
+
+            self.assertEqual(notifier.auto_flags, [False, True])
 
     def test_llm_analysis_and_identical_scan(self):
         with tempfile.TemporaryDirectory() as temporary:

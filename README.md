@@ -16,7 +16,7 @@ Application web locale pour suivre les serveurs OVHcloud ECO et leurs variantes 
 - Dates des scans converties dans le fuseau configuré et affichées sans les secondes.
 - Progression pendant le scan en **5 étapes**, actualisée automatiquement dans la page.
 - Analyse LLM des différences avec le serveur de référence dans une colonne dédiée.
-- Notification email des nouvelles offres disponibles via les paramètres SMTP de `.env`.
+- Notification email des nouvelles offres disponibles, avec destinataire, activation globale et choix indépendant pour les scans automatiques ou manuels dans **Réglages → Alertes e-mail** ; le serveur SMTP reste configurable dans `.env`.
 - Tableau avec colonnes RAM, disques, fréquences CPU base/max, prix TTC récurrent total (plan + options RAM/disques) et analyse LLM.
 - Connexion par un formulaire web avec mot de passe et cookie de session ; l’authentification Basic reste disponible pour les clients API.
 
@@ -68,7 +68,7 @@ Le fuseau utilisé pour les scans automatiques, les dates et les derniers scans 
 
 ## Emails
 
-Copiez `.env.example` vers `.env` et renseignez `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` et `SMTP_TO`. Activez ensuite `EMAIL_ENABLED=true`.
+Configurez le serveur SMTP dans `.env` avec `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS`, `SMTP_USE_SSL` et `SMTP_TIMEOUT`. Le destinataire des alertes, l’activation globale et les envois après scans automatiques ou manuels se règlent dans **Réglages → Alertes e-mail**. Les menus **Oui/Non** permettent d’activer indépendamment chaque type de scan. Les anciennes variables `EMAIL_ENABLED` et `SMTP_TO` restent acceptées comme valeurs de secours si aucun réglage d’interface n’a encore été enregistré.
 
 Pour un serveur SMTP en SSL implicite (port 465), mettez `SMTP_USE_SSL=true` et `SMTP_USE_TLS=false`. Pour STARTTLS (port 587), laissez `SMTP_USE_TLS=true` et `SMTP_USE_SSL=false`. `SMTP_TIMEOUT` règle le timeout en secondes. Les erreurs SMTP et LLM sont visibles dans les logs Docker.
 

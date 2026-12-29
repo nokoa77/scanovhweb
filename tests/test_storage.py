@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scanovhweb.models import Filters, ReferenceConfig, ScanSchedule
+from scanovhweb.models import EmailSettings, Filters, ReferenceConfig, ScanSchedule
 from scanovhweb.storage import StateStore
 
 
@@ -120,6 +120,14 @@ class StorageTests(unittest.TestCase):
                     server_preferences="CPU rapide et RAM généreuse.",
                 )
             )
+            store.save_email_settings(
+                EmailSettings(
+                    enabled=True,
+                    to_address="alertes@example.com",
+                    auto_enabled=False,
+                    manual_enabled=False,
+                )
+            )
             store.save_scan_schedule(
                 ScanSchedule(
                     second_enabled=True,
@@ -142,6 +150,11 @@ class StorageTests(unittest.TestCase):
                 "CPU rapide et RAM généreuse.",
             )
             self.assertEqual(reloaded.reference().installation_ttc, 25.0)
+            email_settings = reloaded.email_settings()
+            self.assertTrue(email_settings.enabled)
+            self.assertEqual(email_settings.to_address, "alertes@example.com")
+            self.assertFalse(email_settings.auto_enabled)
+            self.assertFalse(email_settings.manual_enabled)
             self.assertTrue(reloaded.scan_schedule().second_enabled)
             self.assertEqual(reloaded.scan_schedule().second_minute, 15)
             self.assertEqual(

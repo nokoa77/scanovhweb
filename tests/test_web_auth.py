@@ -18,7 +18,7 @@ class WebAuthTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         store = StateStore(Path(self.temporary.name) / "state.json")
-        notifier = EmailNotifier({})
+        notifier = EmailNotifier({}, store=store)
         manager = ScanManager(store, client=None, notifier=notifier)
         self.server = ScanHTTPServer(
             ("127.0.0.1", 0),
@@ -155,6 +155,56 @@ class WebAuthTests(unittest.TestCase):
         self.assertEqual(status, 303)
         self.assertEqual(self.server.store.custom_filters(), [])
         self.assertEqual(self.server.store.active_filter().id, "france_8_16")
+
+    def test_email_settings_persist_and_control_auto_manual_notifications(self):
+        basic = base64.b64encode(b"admin:NASC").decode("ascii")
+        headers = {
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        status, response_headers, _ = self.request(
+            "POST",
+            "/email",
+            urlencode(
+                {
+                    "email_enabled": "true",
+                    "email_to": "alertes@example.com",
+                    "email_auto": "false",
+                    "email_manual": "true",
+                }
+            ),
+            headers,
+        )
+
+        self.assertEqual(status, 303)
+        self.assertEqual(response_headers["Location"], "/reglages")
+        settings = self.server.store.email_settings()
+        self.assertTrue(settings.enabled)
+        self.assertEqual(settings.to_address, "alertes@example.com")
+        self.assertFalse(settings.auto_enabled)
+        self.assertTrue(settings.manual_enabled)
+        self.assertTrue(self.server.notifier.enabled)
+        self.assertEqual(self.server.notifier.to_address, "alertes@example.com")
+        self.assertFalse(self.server.notifier.allows(auto=True))
+        self.assertTrue(self.server.notifier.allows(auto=False))
+
+        self.request(
+            "POST",
+            "/email",
+            urlencode(
+                {
+                    "email_enabled": "false",
+                    "email_to": "alertes@example.com",
+                    "email_auto": "true",
+                    "email_manual": "false",
+                }
+            ),
+            headers,
+        )
+        self.assertFalse(self.server.notifier.enabled)
+        self.assertFalse(self.server.notifier.allows(auto=True))
+        self.assertFalse(self.server.notifier.allows(auto=False))
+
     def test_planning_route_redirects_to_settings(self):
         basic = base64.b64encode(b"admin:NASC").decode("ascii")
         status, headers, _ = self.request(

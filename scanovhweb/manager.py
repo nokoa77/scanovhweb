@@ -75,18 +75,21 @@ class ScanManager:
             identical = self._is_identical(previous_report, variants)
 
             new_keys = current_keys - previous_keys
-            if self.notifier.enabled and new_keys:
+            if self.notifier.allows(auto) and new_keys:
                 self._set_progress(4, "Envoi des notifications email…")
                 new_variants = [
                     variant for variant in variants if variant.key in new_keys
                 ]
                 try:
-                    self.notifier.send_new(new_variants)
+                    self.notifier.send_new(new_variants, auto=auto)
                 except Exception as exc:
                     logger.warning("Email failed: %s", exc)
                     warnings.append(f"Email : {exc}")
             elif self.notifier.enabled:
-                self._set_progress(4, "Aucune nouvelle offre à notifier")
+                if new_keys:
+                    self._set_progress(4, "Notifications email désactivées pour ce type de scan")
+                else:
+                    self._set_progress(4, "Aucune nouvelle offre à notifier")
             else:
                 self._set_progress(4, "Notifications email désactivées")
 
